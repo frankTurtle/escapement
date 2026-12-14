@@ -97,6 +97,19 @@ describe("manual clock", () => {
     assert.equal(clock.now(), 350);
   });
 
+  test("timers due together fire in the order they were set, and a timer set while firing joins in", () => {
+    const clock = manualClock(0);
+    const fired: string[] = [];
+    clock.setTimer?.(50, () => fired.push("first"));
+    clock.setTimer?.(50, () => {
+      fired.push("second");
+      clock.setTimer?.(10, () => fired.push(`chained@${clock.now()}`));
+    });
+    clock.setTimer?.(50, () => fired.push("third"));
+    clock.advance(100);
+    assert.deepEqual(fired, ["first", "second", "third", "chained@60"]);
+  });
+
   test("negative sleeps do not rewind time", async () => {
     const clock = manualClock(500);
     await clock.sleep(-100);

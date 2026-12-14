@@ -23,25 +23,28 @@ export type Clock = {
 /** Longest delay `setTimeout` honours; anything longer fires at once. */
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
+function setSystemTimer(ms: number, fire: () => void): () => void {
+  // A budget of Infinity means "no limit", not "fire immediately".
+  if (!(ms <= MAX_TIMEOUT_MS)) return () => {};
+  const handle = setTimeout(fire, Math.max(0, ms));
+  return () => clearTimeout(handle);
+}
+
 export const systemClock: Clock = {
   now: () => Date.now(),
   sleep: (ms, signal) =>
     new Promise((resolve) => {
       if (signal?.aborted) return resolve();
       const done = (): void => {
-        clearTimeout(handle);
+        cancel();
         signal?.removeEventListener("abort", done);
         resolve();
       };
-      const handle = setTimeout(done, Math.min(Math.max(0, ms), MAX_TIMEOUT_MS));
+      // A sleep always ends, so an over-long one waits the longest it can.
+      const cancel = setSystemTimer(Math.min(ms, MAX_TIMEOUT_MS), done);
       signal?.addEventListener("abort", done, { once: true });
     }),
-  setTimer: (ms, fire) => {
-    // A budget of Infinity means "no limit", not "fire immediately".
-    if (!(ms <= MAX_TIMEOUT_MS)) return () => {};
-    const handle = setTimeout(fire, Math.max(0, ms));
-    return () => clearTimeout(handle);
-  },
+  setTimer: setSystemTimer,
 };
 
 export type ManualClock = Clock & {
@@ -57,16 +60,15 @@ export type ManualClock = Clock & {
  */
 export function manualClock(startMs = 0): ManualClock {
   let t = startMs;
-  let nextTimer = 0;
-  const timers: { at: number; seq: number; fire: () => void }[] = [];
+  // Kept in due order, ties in the order they were set: each timer goes in
+  // after every timer due no later than it.
+  const timers: { at: number; fire: () => void }[] = [];
 
   // Timers fire as time moves past them, in due order, so a timeout raced
-  // against a sleep resolves the same way on every run.
+  // against a sleep resolves the same way on every run. A timer set by a
+  // firing timer joins the queue and fires too if it is due.
   const moveTo = (target: number): void => {
-    for (;;) {
-      timers.sort((a, b) => a.at - b.at || a.seq - b.seq);
-      const due = timers[0];
-      if (due === undefined || due.at > target) break;
+    for (let due = timers[0]; due !== undefined && due.at <= target; due = timers[0]) {
       timers.shift();
       t = Math.max(t, due.at);
       due.fire();
@@ -83,8 +85,9 @@ export function manualClock(startMs = 0): ManualClock {
       moveTo(t + ms);
     },
     setTimer: (ms, fire) => {
-      const timer = { at: t + Math.max(0, ms), seq: nextTimer++, fire };
-      timers.push(timer);
+      const timer = { at: t + Math.max(0, ms), fire };
+      const after = timers.findLastIndex((other) => other.at <= timer.at);
+      timers.splice(after + 1, 0, timer);
       return () => {
         const i = timers.indexOf(timer);
         if (i >= 0) timers.splice(i, 1);
