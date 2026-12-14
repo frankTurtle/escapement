@@ -80,6 +80,10 @@ export type ReplayResult = {
   readonly ok: boolean;
   readonly state: RunState;
   readonly divergence: Divergence | null;
+  /** Header fields the replayed state disagrees with, though every phase
+   *  matched: a reducer that changed what it counts or concludes, or a ledger
+   *  edited after the fact. */
+  readonly mismatches: readonly ("usage" | "outcome")[];
   readonly entriesReplayed: number;
 };
 
@@ -101,6 +105,7 @@ export function replay(ledger: RunLedger, config: RunConfig = ledger.config): Re
         ok: false,
         state,
         divergence: { seq: entry.seq, event: entry.event.type, recorded: entry.to, replayed: state.phase },
+        mismatches: [],
         entriesReplayed: replayed,
       };
     }
@@ -112,13 +117,30 @@ export function replay(ledger: RunLedger, config: RunConfig = ledger.config): Re
         ok: false,
         state,
         divergence: { seq: entry.seq, event: entry.event.type, recorded: entry.to, replayed: state.phase },
+        mismatches: [],
         entriesReplayed: replayed,
       };
     }
   }
 
-  return { ok: state.phase === ledger.finalPhase, state, divergence: null, entriesReplayed: replayed };
+  // Phases alone miss a reducer that reaches the same phases with different
+  // counts or conclusions, so the header's usage and outcome must agree too.
+  const mismatches: ("usage" | "outcome")[] = [];
+  if (!sameJson(state.usage, ledger.usage)) mismatches.push("usage");
+  if (!sameJson(state.outcome, ledger.outcome)) mismatches.push("outcome");
+  return {
+    ok: state.phase === ledger.finalPhase && mismatches.length === 0,
+    state,
+    divergence: null,
+    mismatches,
+    entriesReplayed: replayed,
+  };
 }
+
+/** Equal as JSON, as a stored ledger would see them. */
+const sameJson = (a: unknown, b: unknown): boolean =>
+  canonicalJson(JSON.parse(JSON.stringify(a ?? null)) as JsonValue) ===
+  canonicalJson(JSON.parse(JSON.stringify(b ?? null)) as JsonValue);
 
 // ---------------------------------------------------------------------------
 // Projections — the shapes graders actually want

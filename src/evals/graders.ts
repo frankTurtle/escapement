@@ -353,7 +353,7 @@ export function contextInvariant(
  * The keystone grader.
  *
  * Feeds the recorded ledger back through the reducer and checks it lands in the
- * same phases. Applied to every case, it makes the project's central claim a
+ * same phases, with the same usage and outcome. Applied to every case, it makes the project's central claim a
  * tested property of every trajectory rather than a design intention.
  */
 export const replaysExactly = (): Grader =>
@@ -364,7 +364,9 @@ export const replaysExactly = (): Grader =>
       passed: result.ok,
       reason: result.ok
         ? `${result.entriesReplayed} entries replayed identically`
-        : `diverged at entry ${result.divergence?.seq}: recorded ${result.divergence?.recorded}, replayed ${result.divergence?.replayed}`,
+        : result.divergence
+          ? `diverged at entry ${result.divergence.seq}: recorded ${result.divergence.recorded}, replayed ${result.divergence.replayed}`
+          : `every phase matched, but the replayed ${result.mismatches.join(" and ")} differ from the ledger's`,
       ...(result.divergence ? { detail: { ...result.divergence } } : {}),
     };
   });

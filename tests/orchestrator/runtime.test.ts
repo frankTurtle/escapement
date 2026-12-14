@@ -302,6 +302,27 @@ describe("the ledger is the artifact", () => {
     assert.equal(result.divergence?.replayed, Phase.Route);
   });
 
+  test("an edit that keeps every phase is still caught, by usage or outcome", async () => {
+    const { ledger } = await go([
+      { say: "looking", callTools: [{ name: "search", args: { q: "a" } }] },
+      { say: "the answer" },
+    ]);
+    // Rewrite the final answer everywhere it appears in the entries but leave
+    // the header alone: phases all match, the outcome does not.
+    const entries = ledger.entries.map((e) =>
+      e.event.type === "output.finalized" ? { ...e, event: { ...e.event, output: "a different answer" } } : e,
+    );
+    const edited = replay({ ...ledger, entries });
+    assert.equal(edited.ok, false);
+    assert.equal(edited.divergence, null);
+    assert.deepEqual(edited.mismatches, ["outcome"]);
+
+    const inflated = replay({ ...ledger, usage: { ...ledger.usage, toolCalls: 0 } });
+    assert.equal(inflated.ok, false);
+    assert.deepEqual(inflated.mismatches, ["usage"]);
+    assert.deepEqual(replay(ledger).mismatches, []);
+  });
+
   test("it survives a JSON round trip unchanged", async () => {
     const { ledger } = await go([
       { say: "looking", callTools: [{ name: "search", args: { q: "a" } }] },

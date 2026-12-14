@@ -147,6 +147,7 @@ export async function resume(ledger: RunLedger, options: ResumeOptions): Promise
   const replayed = replay(ledger);
   invariant(replayed.ok, "the ledger does not replay, so it cannot be resumed", {
     divergence: replayed.divergence ? { ...replayed.divergence } : null,
+    mismatches: [...replayed.mismatches],
   });
   invariant(replayed.state.phase === Phase.Suspended, "only a suspended run can be resumed", {
     phase: replayed.state.phase,
