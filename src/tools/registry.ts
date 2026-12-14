@@ -1,7 +1,8 @@
 import type { JsonObject, JsonValue } from "../core/json.ts";
 import type { Clock } from "../core/clock.ts";
 import type { ToolCall } from "../core/messages.ts";
-import { correctable, toEscapementError, invariant, type EscapementError } from "../core/errors.ts";
+import { correctable, fatal, toEscapementError, invariant, type EscapementError } from "../core/errors.ts";
+import { isJsonValue } from "../core/json.ts";
 import { ok, err, type Result } from "../core/result.ts";
 import { renderSchema, validateArgs, type InferArgs, type ObjectSchema } from "./schema.ts";
 
@@ -83,7 +84,20 @@ export function createRegistry(tools: readonly ToolDefinition[]): ToolRegistry {
       if (!validated.ok) return validated;
 
       try {
-        return await tool.handler(validated.value, ctx);
+        const outcome = await tool.handler(validated.value, ctx);
+        // The result goes into the transcript and the ledger, both JSON. A
+        // value that is not JSON (`undefined`, a Date, a class instance) is a
+        // handler bug; catch it here, named, instead of downstream.
+        if (outcome.ok && !isJsonValue(outcome.value)) {
+          return err(
+            fatal(
+              "tool.invalid_result",
+              `Tool "${tool.name}" returned a value that is not JSON (${describe(outcome.value)}).`,
+              { tool: tool.name },
+            ),
+          );
+        }
+        return outcome;
       } catch (thrown) {
         // A handler that throws is a handler with a bug. We classify it as fatal
         // rather than guessing, because a thrown exception carries no evidence
@@ -92,6 +106,11 @@ export function createRegistry(tools: readonly ToolDefinition[]): ToolRegistry {
       }
     },
   };
+}
+
+function describe(value: unknown): string {
+  if (value === null || typeof value !== "object") return typeof value;
+  return (value as object).constructor?.name ?? "object";
 }
 
 /**
