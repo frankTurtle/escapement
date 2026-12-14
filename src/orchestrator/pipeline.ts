@@ -81,7 +81,7 @@ export function handoffOf(previous: Handoff, result: RunResult): Handoff {
 export async function pipeline(options: PipelineOptions): Promise<PipelineResult> {
   const maxHandoffs = options.maxHandoffs ?? 8;
   const handoffs: Handoff[] = [...(options.history ?? [])];
-  const finish = (status: PipelineStatus, reason?: EscapementError, awaiting?: PipelineResult["awaiting"]): PipelineResult => ({
+  const finish: Finish = (status, reason, awaiting) => ({
     id: options.id,
     status,
     ...(reason ? { reason } : {}),
@@ -138,14 +138,15 @@ export async function pipeline(options: PipelineOptions): Promise<PipelineResult
   return finish("completed");
 }
 
-function stopped(
-  handoff: Handoff,
-  finish: (status: PipelineStatus, reason?: EscapementError, awaiting?: PipelineResult["awaiting"]) => PipelineResult,
-): PipelineResult {
+type Finish = (status: PipelineStatus, reason?: EscapementError, awaiting?: PipelineResult["awaiting"]) => PipelineResult;
+
+/** The pipeline's result when `handoff` did not complete. */
+function stopped(handoff: Handoff, finish: Finish): PipelineResult {
   const outcome = handoff.outcome;
-  if (outcome.status === "failed" || outcome.status === "halted") return finish(outcome.status, outcome.error);
-  if (outcome.status === "suspended") return finish("suspended", undefined, outcome.awaiting);
-  return finish("suspended");
+  invariant(outcome.status !== "completed", "a completed handoff does not stop the pipeline");
+  return outcome.status === "suspended"
+    ? finish("suspended", undefined, outcome.awaiting)
+    : finish(outcome.status, outcome.error);
 }
 
 export type PipelineProblem = { readonly seq: number; readonly problem: string };

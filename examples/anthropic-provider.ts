@@ -20,10 +20,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { Message, ToolCall } from "../src/core/messages.ts";
 import { assistant } from "../src/core/messages.ts";
 import { fatal, transient, type EscapementError } from "../src/core/errors.ts";
-import type { JsonObject } from "../src/core/json.ts";
 import { err, ok } from "../src/core/result.ts";
 import type { ModelProvider, StopReason } from "../src/providers/provider.ts";
-import { canonicalJson } from "../src/core/json.ts";
+import { canonicalJson, type JsonObject } from "../src/core/json.ts";
 
 export type AnthropicProviderOptions = {
   readonly client?: Anthropic;

@@ -130,6 +130,16 @@ export type ResumeDecision = {
   readonly calls?: Readonly<Record<string, boolean>>;
 };
 
+/**
+ * The decision in a `run.resumed` event, or a caller's decision with unset
+ * fields dropped. The one place that knows which fields a decision has, so
+ * `resume`, `reexecute` and `caseFromLedger` cannot drift apart.
+ */
+export function decisionOf(source: ResumeDecision): ResumeDecision {
+  const { approved, by, note, calls } = source;
+  return { approved, by, ...(note !== undefined ? { note } : {}), ...(calls !== undefined ? { calls: { ...calls } } : {}) };
+}
+
 export type ResumeOptions = Omit<RunOptions, "goal" | "runId" | "seed" | "config" | "parentRunId"> & {
   readonly decision: ResumeDecision;
 };
@@ -155,7 +165,6 @@ export async function resume(ledger: RunLedger, options: ResumeOptions): Promise
   invariant(options.decision.by.trim().length > 0, "a resume decision must say who made it");
 
   const clock = options.deps?.clock ?? systemClock;
-  const { approved, by, note, calls } = options.decision;
 
   return drive({
     options,
@@ -173,14 +182,7 @@ export async function resume(ledger: RunLedger, options: ResumeOptions): Promise
     parentRunId: ledger.parentRunId,
     state: replayed.state,
     history: ledger.entries,
-    first: {
-      type: EventType.RunResumed,
-      at: clock.now(),
-      approved,
-      by,
-      ...(note !== undefined ? { note } : {}),
-      ...(calls !== undefined ? { calls: { ...calls } } : {}),
-    },
+    first: { type: EventType.RunResumed, at: clock.now(), ...decisionOf(options.decision) },
   });
 }
 
@@ -262,24 +264,19 @@ async function drive(setup: Drive): Promise<RunResult> {
       continue;
     }
 
-    let interrupted = false;
     const event = await interruptible((signal) => execute(effect, signal), {
       clock,
       ms: remaining,
       outer: options.signal,
       // An effect that outlives the budget, or the caller's patience, is cut
       // off rather than awaited: a hung provider must not hold the run open.
-      onTimeout: () => {
-        interrupted = true;
-        return wallClockExceeded();
-      },
-      onAbort: () => {
-        interrupted = true;
-        return { type: EventType.RunCancelled, at: clock.now() };
-      },
+      onTimeout: wallClockExceeded,
+      onAbort: () => ({ type: EventType.RunCancelled, at: clock.now() }),
     });
     events.push(event);
 
+    // Effects themselves never produce these two; they mean it was cut off.
+    const interrupted = event.type === EventType.BudgetExceeded || event.type === EventType.RunCancelled;
     if (!interrupted && elapsed() >= config.budget.maxWallClockMs && !isAtRest(state.phase)) {
       events.push(wallClockExceeded());
     }

@@ -126,6 +126,9 @@ function describe(value: unknown): string {
   return (value as object).constructor?.name ?? "object";
 }
 
+/** The optional flags of a `ToolDefinition`, as `tool()` takes them. */
+export type ToolOptions = Pick<ToolDefinition, "readOnly" | "requiresApproval" | "timeoutMs" | "maxResultChars">;
+
 /**
  * Convenience for the common case: a handler that cannot fail.
  *
@@ -139,12 +142,7 @@ export function tool<const S extends ObjectSchema>(
   description: string,
   schema: S,
   handler: (args: InferArgs<S>, ctx: ToolContext) => JsonValue | Promise<JsonValue>,
-  options: {
-    readonly readOnly?: boolean;
-    readonly requiresApproval?: boolean;
-    readonly timeoutMs?: number;
-    readonly maxResultChars?: number;
-  } = {},
+  options: ToolOptions = {},
 ): ToolDefinition {
   const def: ToolDefinition = {
     name,
@@ -153,10 +151,8 @@ export function tool<const S extends ObjectSchema>(
     // The registry validated `args` against `schema` before calling us, so this
     // is the one place the cast is sound.
     handler: async (args, ctx) => ok(await handler(args as InferArgs<S>, ctx)),
-    ...(options.readOnly === undefined ? {} : { readOnly: options.readOnly }),
-    ...(options.requiresApproval === undefined ? {} : { requiresApproval: options.requiresApproval }),
-    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
-    ...(options.maxResultChars === undefined ? {} : { maxResultChars: options.maxResultChars }),
+    // Only the options that were given, so a definition carries no `undefined` keys.
+    ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)),
   };
   return def;
 }

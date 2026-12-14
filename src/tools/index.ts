@@ -7,5 +7,6 @@ export type {
   ToolContext,
   ToolHandler,
   ToolOutcome,
+  ToolOptions,
 } from "./registry.ts";
 export { createRegistry, tool, defineTool } from "./registry.ts";

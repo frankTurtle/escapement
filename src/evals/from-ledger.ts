@@ -1,7 +1,7 @@
 import type { ToolDefinition } from "../tools/registry.ts";
 import type { ContextAssembler } from "../orchestrator/assembler.ts";
 import type { RunLedger } from "../orchestrator/ledger.ts";
-import type { ResumeDecision } from "../orchestrator/runtime.ts";
+import { decisionOf, type ResumeDecision } from "../orchestrator/runtime.ts";
 import { recordedTools, scriptFromLedger } from "../orchestrator/reexecute.ts";
 import type { EvalCase, Grader } from "./types.ts";
 
@@ -37,8 +37,7 @@ export function caseFromLedger(
   const approvals: ResumeDecision[] = [];
   for (const entry of ledger.entries) {
     if (entry.event.type !== "run.resumed") continue;
-    const { approved, by, note, calls } = entry.event;
-    approvals.push({ approved, by, ...(note !== undefined ? { note } : {}), ...(calls !== undefined ? { calls } : {}) });
+    approvals.push(decisionOf(entry.event));
   }
   return {
     id: options.id ?? ledger.runId,

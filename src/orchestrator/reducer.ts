@@ -130,8 +130,7 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
           ),
         );
       }
-      const gated = config.approvalRequired ?? [];
-      if (event.calls.some((c) => gated.includes(c.name))) {
+      if (event.calls.some((c) => isGated(config, c))) {
         // Stop before the effect: approval is about whether the call may run
         // at all, so it cannot be asked for once it is running (ADR-0019).
         const outcome: Outcome = { status: "suspended", awaiting: { kind: "approval", calls: event.calls } };
@@ -157,11 +156,8 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
 
       // Declined calls from the same batch rejoin here, so the model sees one
       // observation per call, in the order it made them (ADR-0025).
-      const position = new Map(state.pendingCalls.map((c, i) => [c.id, i]));
-      const at = (m: Message): number => (m.role === "tool" ? (position.get(m.callId) ?? 0) : 0);
-      const messages: Message[] = [...event.results.map((r) => toolResult(r.call, r.content, !r.ok)), ...state.held].sort(
-        (a, b) => at(a) - at(b),
-      );
+      const results = event.results.map((r) => toolResult(r.call, r.content, !r.ok));
+      const messages: Message[] = state.held.length === 0 ? results : inCallOrder(state.pendingCalls, [...results, ...state.held]);
       const anyFailed = event.results.some((r) => !r.ok);
       const allFailed = event.results.length > 0 && event.results.every((r) => !r.ok);
       const withUsage: RunState = {
@@ -196,11 +192,13 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
       };
       // The decision covers the gated calls only; a call nobody had to approve
       // runs either way. `calls` overrides `approved` per call id (ADR-0025).
-      const gated = config.approvalRequired ?? [];
-      const allowed = (c: ToolCall): boolean => !gated.includes(c.name) || (event.calls?.[c.id] ?? event.approved);
-      const runnable = state.pendingCalls.filter(allowed);
       const reason = `Not run: ${event.by} declined to approve this call.${event.note ? ` ${event.note}` : ""}`;
-      const declined = state.pendingCalls.filter((c) => !allowed(c)).map((c) => toolResult(c, reason, true));
+      const runnable: ToolCall[] = [];
+      const declined: Message[] = [];
+      for (const c of state.pendingCalls) {
+        if (!isGated(config, c) || (event.calls?.[c.id] ?? event.approved)) runnable.push(c);
+        else declined.push(toolResult(c, reason, true));
+      }
       if (runnable.length > 0) {
         return step({ ...resumed, held: declined }, event, Phase.Tools, [{ kind: "execute-tools", calls: runnable }]);
       }
@@ -221,6 +219,15 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
 // ---------------------------------------------------------------------------
 // Routing helpers
 // ---------------------------------------------------------------------------
+
+/** Does this call need a person's approval before it runs (ADR-0019)? */
+const isGated = (config: RunConfig, call: ToolCall): boolean => config.approvalRequired?.includes(call.name) === true;
+
+/** Tool observations reordered to match the calls that produced them. */
+function inCallOrder(calls: readonly ToolCall[], observations: readonly Message[]): Message[] {
+  const byId = new Map(observations.flatMap((m) => (m.role === "tool" ? [[m.callId, m] as const] : [])));
+  return calls.flatMap((c) => byId.get(c.id) ?? []);
+}
 
 function routeDecision(
   content: string,
@@ -244,16 +251,17 @@ function routeDecision(
   if (toolCalls && toolCalls.length > 0) {
     // Results are matched to calls by id, so two calls sharing one would make
     // the observations ambiguous, and provider APIs reject the transcript.
-    const ids = toolCalls.map((c) => c.id);
-    const repeated = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))];
-    if (repeated.length > 0) {
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const { id } of toolCalls) (seen.has(id) ? repeated : seen).add(id);
+    if (repeated.size > 0) {
       return {
         type: EventType.RouteRepair,
         at,
         error: correctable(
           "model.duplicate_call_ids",
-          `Several tool calls share the id(s) ${repeated.map((id) => `"${id}"`).join(", ")}. Give every call in a reply its own id.`,
-          { ids: repeated },
+          `Several tool calls share the id(s) ${[...repeated].map((id) => `"${id}"`).join(", ")}. Give every call in a reply its own id.`,
+          { ids: [...repeated] },
         ),
       };
     }

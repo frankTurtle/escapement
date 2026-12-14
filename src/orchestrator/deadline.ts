@@ -22,6 +22,8 @@ export type Interruptible<T> = {
  */
 export function interruptible<T>(work: (signal: AbortSignal) => Promise<T>, options: Interruptible<T>): Promise<T> {
   const { clock, ms, onTimeout, outer, onAbort } = options;
+  // Nothing can interrupt this call: skip the controller and listeners.
+  if ((ms === undefined || !clock.setTimer) && !onAbort) return work(outer ?? new AbortController().signal);
   const controller = new AbortController();
   const signal = outer ? AbortSignal.any([outer, controller.signal]) : controller.signal;
 
@@ -29,13 +31,15 @@ export function interruptible<T>(work: (signal: AbortSignal) => Promise<T>, opti
     let settled = false;
     let cancelTimer: () => void = () => {};
     const stopListening = (): void => outer?.removeEventListener("abort", aborted);
-    const settle = (value: T): void => {
+    /** Settle once: clean up, then run `then`. Later calls do nothing. */
+    const finish = (then: () => void): void => {
       if (settled) return;
       settled = true;
       cancelTimer();
       stopListening();
-      resolve(value);
+      then();
     };
+    const settle = (value: T): void => finish(() => resolve(value));
     function aborted(): void {
       if (onAbort) settle(onAbort());
     }
@@ -51,12 +55,6 @@ export function interruptible<T>(work: (signal: AbortSignal) => Promise<T>, opti
       });
     }
 
-    work(signal).then(settle, (thrown: unknown) => {
-      if (settled) return;
-      settled = true;
-      cancelTimer();
-      stopListening();
-      reject(thrown);
-    });
+    work(signal).then(settle, (thrown: unknown) => finish(() => reject(thrown)));
   });
 }

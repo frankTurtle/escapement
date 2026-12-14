@@ -3,7 +3,7 @@ import type { AssemblyRequest, ContextAssembler } from "../orchestrator/assemble
 import { renderSchema } from "../tools/schema.ts";
 import { heuristicTokenizer, type Tokenizer } from "./tokenizer.ts";
 import { pack, reportToJson, type PackBudget } from "./packer.ts";
-import { conversationItems, itemMessages, textItem, Overflow, type ContextItem, type Section } from "./sections.ts";
+import { conversationItems, textItem, Overflow, type Section } from "./sections.ts";
 import type { MemoryStore } from "./memory.ts";
 import type { Retriever } from "./retrieval.ts";
 
@@ -146,7 +146,7 @@ export function createAssembler(config: AssemblerConfig): ContextAssembler {
     let split = conversation.length;
     for (let held = 0; split > 0 && held < recentCount; ) {
       split -= 1;
-      held += itemMessages(conversation[split] as ContextItem).length;
+      held += 1 + (conversation[split]?.group?.length ?? 0);
     }
     const older = conversation.slice(0, split);
     const recent = conversation.slice(split);

@@ -3,7 +3,7 @@ import { ok, err, type Result } from "../core/result.ts";
 import type { JsonObject } from "../core/json.ts";
 import { messageText, type Message } from "../core/messages.ts";
 import type { Tokenizer } from "./tokenizer.ts";
-import { Overflow, itemMessages, itemText, type ContextItem, type Section } from "./sections.ts";
+import { Overflow, itemMessages, messagesText, type ContextItem, type Section } from "./sections.ts";
 
 export type PackBudget = {
   /** Total context window, in tokens. */
@@ -220,14 +220,22 @@ function blockOverhead(section: Section, cost: (text: string) => number): number
   return header === undefined ? 0 : cost(`${header}\n\n`);
 }
 
+/**
+ * An item's cost: the sum of its messages' costs. Summed per message rather
+ * than over the joined text, so that the cache keys here, in `fill` and in the
+ * final `used` total are the same strings and each message is counted once.
+ */
+const messagesCost = (messages: readonly Message[], cost: (text: string) => number): number =>
+  messages.reduce((sum, m) => sum + cost(messageText(m)), 0);
+
+const itemCost = (item: ContextItem, cost: (text: string) => number): number => messagesCost(itemMessages(item), cost);
+
 function sectionCost(section: Section, cost: (text: string) => number): number {
-  const items = section.items.reduce((sum, item) => sum + cost(itemText(item)), 0);
+  const items = section.items.reduce((sum, item) => sum + itemCost(item, cost), 0);
   return items === 0 ? 0 : items + blockOverhead(section, cost);
 }
 
 type Filled = { messages: readonly Message[]; used: number; included: number; truncated: number };
-
-type Kept = { readonly item: ContextItem; readonly messages: readonly Message[]; readonly shortened: boolean };
 
 function fill(
   section: Section,
@@ -257,21 +265,21 @@ function fill(
   // everything after it, the latest turn included.
   const fromEnd = section.fillFrom === "end";
   const walk = fromEnd ? [...section.items].reverse() : section.items;
-  const kept: Kept[] = [];
+  const kept: (readonly Message[])[] = [];
   let truncated = 0;
 
   for (const item of walk) {
-    const size = cost(itemText(item));
+    const size = itemCost(item, cost);
     if (size <= budget) {
-      kept.push({ item, messages: itemMessages(item), shortened: false });
+      kept.push(itemMessages(item));
       budget -= size;
       continue;
     }
     if (policy === Overflow.Truncate) {
       const shortened = truncateItem(item, budget, cost, tokenizer);
       if (shortened !== null) {
-        kept.push({ item, messages: shortened, shortened: true });
-        budget -= cost(shortened.map(messageText).join("\n"));
+        kept.push(shortened);
+        budget -= messagesCost(shortened, cost);
         truncated += 1;
       }
       break;
@@ -290,19 +298,19 @@ function fill(
 
   if (section.render?.mode === "block") {
     const separator = section.render.separator ?? "\n\n";
-    const body = kept.map((k) => k.messages.map(messageText).join("\n")).join(separator);
+    const body = kept.map(messagesText).join(separator);
     const parts = [section.render.header, body, note].filter((p): p is string => Boolean(p));
     const content = parts.join("\n\n");
     const message = { role: section.render.role, content } as Message;
     return { messages: [message], used: cost(content), included: kept.length, truncated };
   }
 
-  const messages: Message[] = kept.flatMap((k) => k.messages);
+  const messages: Message[] = kept.flat();
   // A `user` note rather than a `system` one: several providers accept system
   // content only at the top of the window, and this one lands mid-conversation.
   if (note !== null) messages.unshift({ role: "user", content: note });
 
-  const used = messages.reduce((sum, m) => sum + cost(messageText(m)), 0);
+  const used = messagesCost(messages, cost);
   return { messages, used, included: kept.length, truncated };
 }
 
@@ -320,7 +328,7 @@ function truncateItem(
   const all = itemMessages(item);
   const head = all.slice(0, -1);
   const last = all[all.length - 1] as Message;
-  const headCost = head.length === 0 ? 0 : cost(head.map(messageText).join("\n")) + 1;
+  const headCost = messagesCost(head, cost);
   if (headCost >= budget) return null;
   const shortened = tokenizer.truncate(last.content, budget - headCost);
   if (shortened.length === 0) return null;

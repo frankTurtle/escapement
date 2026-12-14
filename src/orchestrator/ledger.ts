@@ -137,10 +137,9 @@ export function replay(ledger: RunLedger, config: RunConfig = ledger.config): Re
   };
 }
 
-/** Equal as JSON, as a stored ledger would see them. */
-const sameJson = (a: unknown, b: unknown): boolean =>
-  canonicalJson(JSON.parse(JSON.stringify(a ?? null)) as JsonValue) ===
-  canonicalJson(JSON.parse(JSON.stringify(b ?? null)) as JsonValue);
+/** As a stored ledger would see it: through JSON, keys sorted. */
+const stored = (value: unknown): string => canonicalJson(JSON.parse(JSON.stringify(value ?? null)) as JsonValue);
+const sameJson = (a: unknown, b: unknown): boolean => stored(a) === stored(b);
 
 // ---------------------------------------------------------------------------
 // Projections — the shapes graders actually want

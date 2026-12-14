@@ -67,7 +67,10 @@ export type Section = {
   readonly fillFrom?: "start" | "end";
 };
 
-export const itemText = (item: ContextItem): string => itemMessages(item).map(messageText).join("\n");
+/** Messages as one block of text, one per line, as a `block` section renders them. */
+export const messagesText = (messages: readonly Message[]): string => messages.map(messageText).join("\n");
+
+export const itemText = (item: ContextItem): string => messagesText(itemMessages(item));
 
 export function textItem(id: string, role: "system" | "user" | "assistant", content: string, score?: number): ContextItem {
   const message = { role, content } as Message;
@@ -87,9 +90,10 @@ export function conversationItems(prefix: string, messages: readonly Message[]):
   const items: ContextItem[] = [];
   for (let i = 0; i < messages.length; i++) {
     const message = messages[i] as Message;
-    const callIds = message.role === "assistant" ? new Set((message.toolCalls ?? []).map((c) => c.id)) : new Set<string>();
+    const calls = message.role === "assistant" ? (message.toolCalls ?? []) : [];
+    const callIds = new Set(calls.map((c) => c.id));
     const group: Message[] = [];
-    while (callIds.size > 0) {
+    while (calls.length > 0) {
       const next = messages[i + 1];
       if (next?.role !== "tool" || !callIds.has(next.callId)) break;
       group.push(next);
