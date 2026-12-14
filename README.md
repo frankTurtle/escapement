@@ -395,6 +395,9 @@ something.
   `textProvider(client)`, which asks for a JSON turn and parses it, turning a
   malformed reply into a repair turn rather than a failure
   ([ADR-0022](docs/adr/0022-json-turn-protocol-for-text-models.md)).
+  [`examples/anthropic-provider.ts`](examples/anthropic-provider.ts) is a
+  complete adapter over the official Anthropic SDK, error classification
+  included.
 
 ---
 
