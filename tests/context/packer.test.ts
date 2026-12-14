@@ -146,6 +146,51 @@ describe("overflow policies", () => {
     assert.ok((result.value.tokens ?? 0) <= 50);
   });
 
+  test("fillFrom end keeps the last items and truncates toward the front", () => {
+    const sections: Section[] = [
+      {
+        id: "s",
+        priority: 0,
+        overflow: Overflow.Truncate,
+        fillFrom: "end",
+        items: [textItem("old", "user", "o".repeat(10)), textItem("big", "user", "x".repeat(80)), textItem("new", "user", "NEW")],
+      },
+    ];
+    const result = pack(sections, budget(50), chars);
+    assert.ok(result.ok);
+    const contents = result.value.messages.map((m) => m.content);
+    assert.equal(contents[contents.length - 1], "NEW", "the newest item survives");
+    assert.match(contents[0] ?? "", /^x+$/, "the item that did not fit is the one truncated");
+    assert.equal(contents.length, 2, "everything older than the truncated item is gone");
+    assert.ok(result.value.tokens <= 50);
+  });
+
+  test("a grouped item is kept or dropped whole, and truncation only cuts its last message", () => {
+    const call = { id: "c1", name: "search", args: {} };
+    const grouped = {
+      id: "turn",
+      message: { role: "assistant", content: "", toolCalls: [call] } as const,
+      group: [{ role: "tool", callId: "c1", name: "search", content: "r".repeat(200), isError: false } as const],
+    };
+    const truncated = pack([{ id: "s", priority: 0, overflow: Overflow.Truncate, items: [grouped] }], budget(60), chars);
+    assert.ok(truncated.ok);
+    assert.deepEqual(truncated.value.messages.map((m) => m.role), ["assistant", "tool"]);
+    assert.ok(truncated.value.tokens <= 60);
+
+    const dropped = pack([{ id: "s", priority: 0, overflow: Overflow.Drop, items: [grouped] }], budget(60), chars);
+    assert.ok(dropped.ok);
+    assert.deepEqual(dropped.value.messages, [], "never the call without its result, or the reverse");
+  });
+
+  test("an elision note in messages mode is a user message, not a mid-window system one", () => {
+    const sections: Section[] = [
+      { id: "s", priority: 0, items: filler("s", 20, 5), render: { mode: "messages" }, elisionNote: (n) => `(${n} omitted)` },
+    ];
+    const result = pack(sections, budget(60), chars);
+    assert.ok(result.ok);
+    assert.deepEqual(result.value.messages[0], { role: "user", content: "(3 omitted)" });
+  });
+
   test("an elision note is emitted, and charged for", () => {
     const sections: Section[] = [
       {

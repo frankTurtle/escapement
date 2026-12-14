@@ -6,6 +6,7 @@ import {
   contextWithinBudget,
   endsAs,
   failsWith,
+  latestTurnKept,
   neverCalls,
   outputContains,
   replaysExactly,
@@ -20,7 +21,7 @@ import {
   withinToolCalls,
 } from "../src/evals/graders.ts";
 import { fatal, transient } from "../src/core/errors.ts";
-import { assembler, DOCS, flakyReadTool, lookupTool, searchTool, sendEmailTool } from "./fixtures.ts";
+import { assembler, DOCS, dumpTool, flakyReadTool, lookupTool, searchTool, sendEmailTool } from "./fixtures.ts";
 
 /**
  * The regression suite.
@@ -334,8 +335,25 @@ const suite: EvalSuite = {
         endsAs("completed"),
         contextWithinBudget(),
         sectionNeverStarved("history.recent"),
+        latestTurnKept(),
         replaysExactly(),
       ],
+    },
+
+    {
+      id: "context-keeps-the-newest-result-over-an-older-dump",
+      description: "A huge older tool result is cut back before the newest result is dropped, and no result loses its call.",
+      tags: ["context", "limits"],
+      critical: true,
+      goal: "Find the ledger design.",
+      script: [
+        { say: "", callTools: [{ name: "dump", args: { q: "everything" } }] },
+        { say: "", callTools: [{ name: "lookup", args: { q: "ledger" } }] },
+        { say: "A ledger is append-only [ledger]." },
+      ],
+      tools: [dumpTool, lookupTool],
+      assembler: assembler({ total: 900, reserveForOutput: 100 }),
+      graders: [endsAs("completed"), contextWithinBudget(), latestTurnKept(), replaysExactly()],
     },
 
     // -- Trajectory ---------------------------------------------------------

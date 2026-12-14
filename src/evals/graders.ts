@@ -301,6 +301,38 @@ export function sectionNeverStarved(sectionId: string): Grader {
   });
 }
 
+/**
+ * The newest tool results reach the next window.
+ *
+ * For every assembly that follows a tool batch, each result of that batch must
+ * appear in the window (possibly truncated). Catches a packer that keeps older
+ * history at the expense of the turn the model is about to respond to.
+ */
+export const latestTurnKept = (): Grader =>
+  grader("latest-turn-kept", ({ ledger }) => {
+    let latest: readonly string[] = [];
+    let checked = 0;
+    const missing: string[] = [];
+    for (const { event } of ledger.entries) {
+      if (event.type === "tools.completed") latest = event.results.map((r) => r.call.id);
+      if (event.type === "context.assembled" && latest.length > 0) {
+        checked += 1;
+        const present = new Set(event.context.messages.flatMap((m) => (m.role === "tool" ? [m.callId] : [])));
+        missing.push(...latest.filter((id) => !present.has(id)));
+        latest = [];
+      }
+    }
+    return {
+      score: missing.length === 0 ? 1 : 0,
+      passed: missing.length === 0,
+      reason:
+        missing.length === 0
+          ? `the latest results were in all ${checked} following assemblies`
+          : `result(s) ${missing.join(", ")} missing from the window that followed them`,
+      detail: { checked, missing: missing.length },
+    };
+  });
+
 /** Assert against the assembly reports directly. */
 export function contextInvariant(
   id: string,
