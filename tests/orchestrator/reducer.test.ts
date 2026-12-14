@@ -212,6 +212,16 @@ describe("budgets are enforced in the reducer", () => {
     assert.equal(state.usage.modelCalls, 0, "we must not spend the call we cannot afford");
   });
 
+  test("a declared reply ceiling is reserved in the prospective token check", () => {
+    // 100 tokens of context fits a 150 budget, but not with a 60 token reply.
+    const roomy: RunConfig = { ...config, budget: { ...config.budget, maxTotalTokens: 150 } };
+    assert.equal(drive([started, assembled], roomy).state.phase, Phase.Model);
+    const reserved: RunConfig = { ...config, budget: { ...config.budget, maxTotalTokens: 150, maxOutputTokens: 60 } };
+    const { state } = drive([started, assembled], reserved);
+    assert.equal(state.phase, Phase.Halted);
+    assert.ok(state.outcome?.status === "halted" && state.outcome.error.detail?.["reservedForReply"] === 60);
+  });
+
   test("the tool-call budget refuses a batch that would overrun it", () => {
     const tight: RunConfig = { ...config, budget: { ...config.budget, maxToolCalls: 1 } };
     const calls = [

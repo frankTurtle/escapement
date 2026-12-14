@@ -366,7 +366,11 @@ async function drive(setup: Drive): Promise<RunResult> {
   }
 
   function provideModel(messages: readonly Message[], stepId: string, attempt: number, signal: AbortSignal) {
-    return options.provider.generate({ messages, tools: registry.list() }, { runId, stepId, attempt, signal });
+    const maxOutputTokens = config.budget.maxOutputTokens;
+    return options.provider.generate(
+      { messages, tools: registry.list(), ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}) },
+      { runId, stepId, attempt, signal },
+    );
   }
 
   async function executeTools(calls: readonly ToolCall[], signal: AbortSignal): Promise<readonly ToolExecution[]> {

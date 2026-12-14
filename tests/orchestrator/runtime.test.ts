@@ -532,3 +532,19 @@ describe("tool retries back off like model retries", () => {
     assert.equal(exec?.durationMs, 2_500);
   });
 });
+
+describe("maxOutputTokens", () => {
+  test("is sent to the provider with every request", async () => {
+    const seen: (number | undefined)[] = [];
+    const provider: ModelProvider = {
+      name: "spy",
+      generate: async (req) => {
+        seen.push(req.maxOutputTokens);
+        return ok({ message: { role: "assistant", content: "done" }, usage: { promptTokens: 1, completionTokens: 1 }, stopReason: "end_turn" });
+      },
+    };
+    await run({ goal: "g", provider, deps: deps(), config: { budget: { maxOutputTokens: 256 } } });
+    await run({ goal: "g", provider, deps: deps() });
+    assert.deepEqual(seen, [256, undefined]);
+  });
+});

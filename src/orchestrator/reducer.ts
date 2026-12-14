@@ -70,15 +70,22 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
     case EventType.ContextAssembled: {
       // Prospective enforcement: refuse a call we cannot afford rather than
       // discovering afterwards that it put us over.
-      const projected = state.usage.totalTokens + event.context.tokens;
+      // The reply costs tokens too; reserve its ceiling when one is declared.
+      const reply = config.budget.maxOutputTokens ?? 0;
+      const projected = state.usage.totalTokens + event.context.tokens + reply;
       if (projected > config.budget.maxTotalTokens) {
         return halt(
           base,
           event,
           budgetExceeded(
             "budget.tokens",
-            `Assembled context of ${event.context.tokens} tokens would take the run to ${projected}, over the ${config.budget.maxTotalTokens} token budget.`,
-            { assembled: event.context.tokens, spent: state.usage.totalTokens, limit: config.budget.maxTotalTokens },
+            `Assembled context of ${event.context.tokens} tokens${reply > 0 ? ` plus a ${reply} token reply` : ""} would take the run to ${projected}, over the ${config.budget.maxTotalTokens} token budget.`,
+            {
+              assembled: event.context.tokens,
+              ...(reply > 0 ? { reservedForReply: reply } : {}),
+              spent: state.usage.totalTokens,
+              limit: config.budget.maxTotalTokens,
+            },
           ),
         );
       }

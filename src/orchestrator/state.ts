@@ -45,6 +45,13 @@ export type Budget = {
    *  retrying anything else without asking the model could double-charge a
    *  card (ADR-0015). */
   readonly maxToolAttempts: number;
+  /**
+   * Ceiling on one reply, in tokens. Sent to the provider as
+   * `maxOutputTokens`, and reserved when the reducer checks `maxTotalTokens`
+   * before a call, so the reply cannot take the run over budget. Absent means
+   * no ceiling and no reservation, as before.
+   */
+  readonly maxOutputTokens?: number;
 };
 
 export const DEFAULT_BUDGET: Budget = Object.freeze({
