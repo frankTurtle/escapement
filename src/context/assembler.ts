@@ -3,7 +3,7 @@ import type { AssemblyRequest, ContextAssembler } from "../orchestrator/assemble
 import { renderSchema } from "../tools/schema.ts";
 import { heuristicTokenizer, type Tokenizer } from "./tokenizer.ts";
 import { pack, reportToJson, type PackBudget } from "./packer.ts";
-import { messageItem, textItem, Overflow, type Section } from "./sections.ts";
+import { conversationItems, textItem, Overflow, type Section } from "./sections.ts";
 import type { MemoryStore } from "./memory.ts";
 import type { Retriever } from "./retrieval.ts";
 
@@ -139,8 +139,15 @@ export function createAssembler(config: AssemblerConfig): ContextAssembler {
     }
 
     // The goal is transcript[0] and is pinned separately; history is the rest.
-    const conversation = request.transcript.slice(1);
-    const split = Math.max(0, conversation.length - recentCount);
+    // Items keep each tool call with its results, and the split moves whole
+    // items, so `recent` may hold a few more than `recentCount` messages
+    // rather than separate a result from its call.
+    const conversation = conversationItems("turn", request.transcript.slice(1));
+    let split = conversation.length;
+    for (let held = 0; split > 0 && held < recentCount; ) {
+      split -= 1;
+      held += 1 + (conversation[split]?.group?.length ?? 0);
+    }
     const older = conversation.slice(0, split);
     const recent = conversation.slice(split);
 
@@ -151,7 +158,8 @@ export function createAssembler(config: AssemblerConfig): ContextAssembler {
         order: ORDER.older,
         maxShare: config.history?.olderMaxShare ?? 0.4,
         overflow: Overflow.Drop,
-        items: older.map((m, i) => messageItem(`older:${i}`, m)),
+        fillFrom: "end",
+        items: older,
         render: { mode: "messages" },
         elisionNote: (n) => `(${n} earlier message(s) elided to fit the context budget.)`,
       });
@@ -166,7 +174,8 @@ export function createAssembler(config: AssemblerConfig): ContextAssembler {
         // contest for space, but a single enormous tool result degrades the
         // window instead of failing the run outright.
         overflow: Overflow.Truncate,
-        items: recent.map((m, i) => messageItem(`recent:${i}`, m)),
+        fillFrom: "end",
+        items: recent,
         render: { mode: "messages" },
       });
     }

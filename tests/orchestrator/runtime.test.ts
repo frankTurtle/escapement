@@ -1,6 +1,9 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { run } from "../../src/orchestrator/runtime.ts";
+import { run, type RunWarning } from "../../src/orchestrator/runtime.ts";
+import { usageReported } from "../../src/evals/graders.ts";
+import type { Grader } from "../../src/evals/types.ts";
+import { reexecute } from "../../src/orchestrator/reexecute.ts";
 import { Phase } from "../../src/orchestrator/phases.ts";
 import {
   replay,
@@ -12,8 +15,9 @@ import {
   parseLedger,
 } from "../../src/orchestrator/ledger.ts";
 import { scriptedProvider, type ScriptedTurn } from "../../src/providers/scripted.ts";
-import { createRegistry, tool } from "../../src/tools/registry.ts";
+import { capResult, createRegistry, tool } from "../../src/tools/registry.ts";
 import type { ObjectSchema } from "../../src/tools/schema.ts";
+import type { ModelProvider } from "../../src/providers/provider.ts";
 import { manualClock } from "../../src/core/clock.ts";
 import { seededRng } from "../../src/core/rng.ts";
 import { sequentialIds } from "../../src/core/ids.ts";
@@ -291,6 +295,19 @@ describe("the ledger is the artifact", () => {
     assert.equal(result.state.phase, ledger.finalPhase);
   });
 
+  test("provider data is recorded and sent back on the next request (ADR-0026)", async () => {
+    const blob = [{ type: "thinking", signature: "s" }];
+    const provider = scriptedProvider([
+      { say: "looking", callTools: [{ name: "search", args: { q: "a" } }], providerData: blob },
+      { say: "the answer" },
+    ]);
+    const { ledger } = await run({ goal: "g", provider, tools: createRegistry([search]), deps: deps() });
+    const sent = provider.requests[1]?.messages.find((m) => m.role === "assistant");
+    assert.deepEqual(sent?.role === "assistant" && sent.providerData, blob);
+    const recorded = parseLedger(serializeLedger(ledger)).entries.find((e) => e.event.type === "model.succeeded");
+    assert.deepEqual(recorded?.event.type === "model.succeeded" && recorded.event.message.providerData, blob);
+  });
+
   test("replay reports exactly where a tampered ledger diverges", async () => {
     const { ledger } = await go([{ say: "answer" }]);
     const entries = ledger.entries.map((e, i) => (i === 2 ? { ...e, to: Phase.Tools } : e));
@@ -299,6 +316,27 @@ describe("the ledger is the artifact", () => {
     assert.equal(result.divergence?.seq, 3);
     assert.equal(result.divergence?.recorded, Phase.Tools);
     assert.equal(result.divergence?.replayed, Phase.Route);
+  });
+
+  test("an edit that keeps every phase is still caught, by usage or outcome", async () => {
+    const { ledger } = await go([
+      { say: "looking", callTools: [{ name: "search", args: { q: "a" } }] },
+      { say: "the answer" },
+    ]);
+    // Rewrite the final answer everywhere it appears in the entries but leave
+    // the header alone: phases all match, the outcome does not.
+    const entries = ledger.entries.map((e) =>
+      e.event.type === "output.finalized" ? { ...e, event: { ...e.event, output: "a different answer" } } : e,
+    );
+    const edited = replay({ ...ledger, entries });
+    assert.equal(edited.ok, false);
+    assert.equal(edited.divergence, null);
+    assert.deepEqual(edited.mismatches, ["outcome"]);
+
+    const inflated = replay({ ...ledger, usage: { ...ledger.usage, toolCalls: 0 } });
+    assert.equal(inflated.ok, false);
+    assert.deepEqual(inflated.mismatches, ["usage"]);
+    assert.deepEqual(replay(ledger).mismatches, []);
   });
 
   test("it survives a JSON round trip unchanged", async () => {
@@ -362,5 +400,226 @@ describe("fatal classification is respected end to end", () => {
     assert.equal(outcome.status, "failed");
     assert.equal(ledger.usage.retries, 0);
     assert.ok(!phasePath(ledger).includes(Phase.Backoff));
+  });
+});
+
+describe("effects are interrupted, not awaited forever (ADR-0024)", () => {
+  const hung: ModelProvider = { name: "hung", generate: () => new Promise(() => {}) };
+
+  test("a provider that never answers halts on the wall-clock budget", async () => {
+    let seen: AbortSignal | undefined;
+    const provider: ModelProvider = {
+      name: "hung",
+      generate: (_req, ctx) => {
+        seen = ctx.signal;
+        return new Promise(() => {});
+      },
+    };
+    const started = Date.now();
+    const { outcome } = await run({ goal: "g", provider, config: { budget: { maxWallClockMs: 50 } } });
+    assert.equal(outcome.status, "halted");
+    assert.equal(outcome.status === "halted" ? outcome.error.code : "", "budget.wall_clock");
+    assert.ok(Date.now() - started < 2_000, "the run did not wait for the provider");
+    assert.equal(seen?.aborted, true, "the provider's signal was aborted");
+  });
+
+  test("on a manual clock the deadline fires as virtual time passes", async () => {
+    const clock = manualClock(0);
+    const provider: ModelProvider = {
+      name: "slow",
+      generate: async () => {
+        await clock.sleep(60_000);
+        return new Promise(() => {});
+      },
+    };
+    const { outcome, ledger } = await run({
+      goal: "g",
+      provider,
+      deps: { clock, rng: seededRng("t"), ids: sequentialIds() },
+      config: { budget: { maxWallClockMs: 30_000 } },
+    });
+    assert.equal(outcome.status === "halted" ? outcome.error.code : "", "budget.wall_clock");
+    const halt = ledger.entries.find((e) => e.event.type === "budget.exceeded");
+    assert.equal(halt?.at, 30_000, "halted at the deadline, not after the sleep");
+  });
+
+  test("aborting mid-call cancels at once", async () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 20);
+    const started = Date.now();
+    const { outcome } = await run({ goal: "g", provider: hung, signal: controller.signal });
+    assert.equal(outcome.status === "failed" ? outcome.error.code : "", "run.cancelled");
+    assert.ok(Date.now() - started < 2_000);
+  });
+
+  test("aborting during backoff does not sleep the backoff out", async () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 20);
+    const started = Date.now();
+    const { outcome } = await run({
+      goal: "g",
+      provider: scriptedProvider([{ failWith: transient("http.503", "busy") }], { onExhausted: "repeat-last" }),
+      signal: controller.signal,
+      config: { retry: { baseDelayMs: 10_000, maxDelayMs: 10_000, jitter: 0 } },
+    });
+    assert.equal(outcome.status === "failed" ? outcome.error.code : "", "run.cancelled");
+    assert.ok(Date.now() - started < 2_000, "the 10s backoff was cut short");
+  });
+
+  test("a tool over its timeoutMs fails transient and a readOnly one is retried", async () => {
+    const clock = manualClock(0);
+    let calls = 0;
+    const slow = tool(
+      "slow",
+      "Slow.",
+      querySchema,
+      async (_args, ctx) => {
+        calls += 1;
+        if (calls === 1) {
+          await clock.sleep(5_000);
+          assert.equal(ctx.signal?.aborted, true);
+        }
+        return "fast enough";
+      },
+      { readOnly: true, timeoutMs: 1_000 },
+    );
+    const { ledger } = await run({
+      goal: "g",
+      provider: scriptedProvider([{ say: "", callTools: [{ name: "slow", args: { q: "x" } }] }, { say: "done" }]),
+      tools: createRegistry([slow]),
+      deps: { clock, rng: seededRng("t"), ids: sequentialIds() },
+    });
+    const [record] = toolCalls(ledger);
+    assert.equal(record?.ok, true);
+    assert.equal(record?.content, "fast enough");
+    assert.equal(ledger.usage.retries, 1);
+  });
+
+  test("a write tool that times out goes back to the model, not retried", async () => {
+    const clock = manualClock(0);
+    const stuck = tool("stuck", "Stuck.", querySchema, () => new Promise<string>(() => {}), { timeoutMs: 1_000 });
+    const provider = scriptedProvider([{ say: "", callTools: [{ name: "stuck", args: { q: "x" } }] }, { say: "gave up" }]);
+    const timed = (async () => {
+      const pending = run({ goal: "g", provider, tools: createRegistry([stuck]), deps: { clock, rng: seededRng("t"), ids: sequentialIds() } });
+      await new Promise((r) => setTimeout(r, 5));
+      clock.advance(1_000);
+      return pending;
+    })();
+    const { outcome, ledger } = await timed;
+    assert.equal(outcome.status, "completed");
+    assert.equal(toolCalls(ledger)[0]?.errorCode, "tool.timeout");
+    assert.equal(ledger.usage.retries, 0);
+  });
+});
+
+describe("tool retries back off like model retries", () => {
+  const flakyThenOk = (failures: number, detail?: { retryAfterMs: number }) => {
+    let calls = 0;
+    return {
+      name: "flaky",
+      description: "Flaky.",
+      schema: querySchema,
+      readOnly: true,
+      handler: () => {
+        calls += 1;
+        return calls <= failures ? err(transient("http.429", "slow down", detail)) : ok("fine");
+      },
+    };
+  };
+  const once = (def: ReturnType<typeof flakyThenOk>, budget = {}) =>
+    run({
+      goal: "g",
+      provider: scriptedProvider([{ say: "", callTools: [{ name: "flaky", args: { q: "x" } }] }, { say: "done" }]),
+      tools: createRegistry([def]),
+      deps: deps(),
+      config: { budget: { maxToolAttempts: 4, ...budget }, retry: { baseDelayMs: 100, maxDelayMs: 10_000, jitter: 0 } },
+    });
+
+  test("delays grow exponentially", async () => {
+    const { ledger } = await once(flakyThenOk(3));
+    const [exec] = ledger.entries.flatMap((e) => (e.event.type === "tools.completed" ? e.event.results : []));
+    assert.equal(exec?.attempts, 4);
+    assert.equal(exec?.durationMs, 100 + 200 + 400);
+  });
+
+  test("a retryAfterMs hint longer than the backoff is honoured", async () => {
+    const { ledger } = await once(flakyThenOk(1, { retryAfterMs: 2_500 }));
+    const [exec] = ledger.entries.flatMap((e) => (e.event.type === "tools.completed" ? e.event.results : []));
+    assert.equal(exec?.durationMs, 2_500);
+  });
+});
+
+describe("maxOutputTokens", () => {
+  test("is sent to the provider with every request", async () => {
+    const seen: (number | undefined)[] = [];
+    const provider: ModelProvider = {
+      name: "spy",
+      generate: async (req) => {
+        seen.push(req.maxOutputTokens);
+        return ok({ message: { role: "assistant", content: "done" }, usage: { promptTokens: 1, completionTokens: 1 }, stopReason: "end_turn" });
+      },
+    };
+    await run({ goal: "g", provider, deps: deps(), config: { budget: { maxOutputTokens: 256 } } });
+    await run({ goal: "g", provider, deps: deps() });
+    assert.deepEqual(seen, [256, undefined]);
+  });
+});
+
+describe("maxResultChars", () => {
+  test("a long result is cut to the limit, note included, and re-executes identically", async () => {
+    const big = tool("big", "Big.", querySchema, () => "y".repeat(10_000), { readOnly: true, maxResultChars: 200 });
+    const { ledger } = await run({
+      goal: "g",
+      provider: scriptedProvider([{ say: "", callTools: [{ name: "big", args: { q: "x" } }] }, { say: "done" }]),
+      tools: createRegistry([big]),
+      deps: deps(),
+    });
+    const content = toolCalls(ledger)[0]?.content ?? "";
+    assert.ok(content.length <= 200, `got ${content.length}`);
+    assert.match(content, /\[truncated: 10000 characters, showing the first \d+\]$/);
+    const again = await reexecute(ledger, { tools: [big] });
+    assert.equal(again.identical, true, `diverged at ${again.firstDifference}`);
+  });
+
+  test("invoke() applies the cap, so its callers see what the ledger records", async () => {
+    const big = tool("big", "Big.", querySchema, () => ({ rows: "y".repeat(500) }), { maxResultChars: 100 });
+    const ctx = { runId: "r", stepId: "tool-0001", clock: manualClock(0), signal: new AbortController().signal };
+    const r = await createRegistry([big]).invoke({ id: "c", name: "big", args: { q: "x" } }, ctx);
+    assert.ok(r.ok && typeof r.value === "string" && r.value.length <= 100 && r.value.startsWith('{"rows":"yyy'));
+  });
+
+  test("capResult leaves short content alone and never exceeds the limit", () => {
+    assert.equal(capResult("short", 100), "short");
+    for (const max of [1, 10, 45, 46, 60, 1000]) assert.ok(capResult("z".repeat(5000), max).length <= max);
+  });
+});
+
+describe("a provider that reports zero usage (ADR-0027)", () => {
+  const silent = { promptTokens: 0, completionTokens: 0 };
+
+  test("raises one warning per run, at the first such call", async () => {
+    const warnings: RunWarning[] = [];
+    await go(
+      [
+        { say: "", callTools: [{ name: "search", args: { q: "a" } }], usage: silent },
+        { say: "done", usage: silent },
+      ],
+      { onWarning: (w) => warnings.push(w) },
+    );
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0]?.code, "provider.zero_usage");
+    assert.equal(warnings[0]?.stepId, "step-0001");
+  });
+
+  test("raises nothing when usage is reported, and usageReported grades the ledger", async () => {
+    const warnings: RunWarning[] = [];
+    const reported = await go([{ say: "done" }], { onWarning: (w) => warnings.push(w) });
+    assert.deepEqual(warnings, []);
+    const ok1 = usageReported().grade({ ledger: reported.ledger } as Parameters<Grader["grade"]>[0]);
+    assert.ok(!("then" in ok1) && ok1.passed);
+
+    const blind = await go([{ say: "done", usage: silent }]);
+    const bad = usageReported().grade({ ledger: blind.ledger } as Parameters<Grader["grade"]>[0]);
+    assert.ok(!("then" in bad) && !bad.passed && bad.detail?.["silent"] === 1);
   });
 });

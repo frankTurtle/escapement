@@ -1,9 +1,9 @@
 import { fatal, invariant, type EscapementError } from "../core/errors.ts";
 import { ok, err, type Result } from "../core/result.ts";
 import type { JsonObject } from "../core/json.ts";
-import type { Message } from "../core/messages.ts";
+import { messageText, withContent, type Message } from "../core/messages.ts";
 import type { Tokenizer } from "./tokenizer.ts";
-import { Overflow, itemText, type Section } from "./sections.ts";
+import { Overflow, itemMessages, messagesText, type ContextItem, type Section } from "./sections.ts";
 
 export type PackBudget = {
   /** Total context window, in tokens. */
@@ -220,8 +220,18 @@ function blockOverhead(section: Section, cost: (text: string) => number): number
   return header === undefined ? 0 : cost(`${header}\n\n`);
 }
 
+/**
+ * An item's cost: the sum of its messages' costs. Summed per message rather
+ * than over the joined text, so that the cache keys here, in `fill` and in the
+ * final `used` total are the same strings and each message is counted once.
+ */
+const messagesCost = (messages: readonly Message[], cost: (text: string) => number): number =>
+  messages.reduce((sum, m) => sum + cost(messageText(m)), 0);
+
+const itemCost = (item: ContextItem, cost: (text: string) => number): number => messagesCost(itemMessages(item), cost);
+
 function sectionCost(section: Section, cost: (text: string) => number): number {
-  const items = section.items.reduce((sum, item) => sum + cost(itemText(item)), 0);
+  const items = section.items.reduce((sum, item) => sum + itemCost(item, cost), 0);
   return items === 0 ? 0 : items + blockOverhead(section, cost);
 }
 
@@ -250,28 +260,33 @@ function fill(
   let budget = allocated - overhead - noteReserve;
   if (budget <= 0) return { messages: [], used: 0, included: 0, truncated: 0 };
 
-  const kept: { text: string; item: (typeof section.items)[number] }[] = [];
+  // Walk from the end the section values most. For history that is the newest
+  // turn: filling oldest-first would truncate an old tool result and then drop
+  // everything after it, the latest turn included.
+  const fromEnd = section.fillFrom === "end";
+  const walk = fromEnd ? [...section.items].reverse() : section.items;
+  const kept: (readonly Message[])[] = [];
   let truncated = 0;
 
-  for (const item of section.items) {
-    const text = itemText(item);
-    const size = cost(text);
+  for (const item of walk) {
+    const size = itemCost(item, cost);
     if (size <= budget) {
-      kept.push({ text, item });
+      kept.push(itemMessages(item));
       budget -= size;
       continue;
     }
     if (policy === Overflow.Truncate) {
-      const shortened = tokenizer.truncate(text, budget);
-      if (shortened.length > 0) {
-        kept.push({ text: shortened, item });
-        budget -= cost(shortened);
+      const shortened = truncateItem(item, budget, cost, tokenizer);
+      if (shortened !== null) {
+        kept.push(shortened);
+        budget -= messagesCost(shortened, cost);
         truncated += 1;
       }
       break;
     }
     // Drop: skip it, but keep going — a later, smaller item may still fit.
   }
+  if (fromEnd) kept.reverse();
 
   if (kept.length === 0) return { messages: [], used: 0, included: 0, truncated: 0 };
 
@@ -283,18 +298,39 @@ function fill(
 
   if (section.render?.mode === "block") {
     const separator = section.render.separator ?? "\n\n";
-    const body = kept.map((k) => k.text).join(separator);
+    const body = kept.map(messagesText).join(separator);
     const parts = [section.render.header, body, note].filter((p): p is string => Boolean(p));
     const content = parts.join("\n\n");
     const message = { role: section.render.role, content } as Message;
     return { messages: [message], used: cost(content), included: kept.length, truncated };
   }
 
-  const messages: Message[] = kept.map((k) =>
-    k.text === itemText(k.item) ? k.item.message : ({ ...k.item.message, content: k.text } as Message),
-  );
-  if (note !== null) messages.unshift({ role: "system", content: note });
+  const messages: Message[] = kept.flat();
+  // A `user` note rather than a `system` one: several providers accept system
+  // content only at the top of the window, and this one lands mid-conversation.
+  if (note !== null) messages.unshift({ role: "user", content: note });
 
-  const used = messages.reduce((sum, m) => sum + cost(m.content), 0);
+  const used = messagesCost(messages, cost);
   return { messages, used, included: kept.length, truncated };
+}
+
+/**
+ * Shorten an item to `budget` by cutting its last message, keeping the rest
+ * whole. `null` when even the untouched part does not fit, or nothing of the
+ * last message would survive.
+ */
+function truncateItem(
+  item: ContextItem,
+  budget: number,
+  cost: (text: string) => number,
+  tokenizer: Tokenizer,
+): readonly Message[] | null {
+  const all = itemMessages(item);
+  const head = all.slice(0, -1);
+  const last = all[all.length - 1] as Message;
+  const headCost = messagesCost(head, cost);
+  if (headCost >= budget) return null;
+  const shortened = tokenizer.truncate(last.content, budget - headCost);
+  if (shortened.length === 0) return null;
+  return [...head, withContent(last, shortened)];
 }

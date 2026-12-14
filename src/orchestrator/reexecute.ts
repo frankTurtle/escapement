@@ -5,13 +5,13 @@ import { manualClock } from "../core/clock.ts";
 import { seededRng } from "../core/rng.ts";
 import { sequentialIds } from "../core/ids.ts";
 import type { ModelProvider } from "../providers/provider.ts";
-import type { ScriptedTurn } from "../providers/scripted.ts";
+import { turnOf, type ScriptedTurn } from "../providers/scripted.ts";
 import { createRegistry, type ToolDefinition } from "../tools/registry.ts";
 import type { ContextAssembler, Finalizer } from "./assembler.ts";
 import type { RunEvent } from "./events.ts";
-import type { RunLedger } from "./ledger.ts";
+import { idCounts, type RunLedger } from "./ledger.ts";
 import type { AssembledContext } from "./state.ts";
-import { resume, run, type RunResult } from "./runtime.ts";
+import { decisionOf, resume, run, type RunResult } from "./runtime.ts";
 
 type ModelEvent = Extract<RunEvent, { type: "model.succeeded" | "model.failed" }>;
 type RecordedTurn = { readonly event: ModelEvent; readonly context: AssembledContext | null; readonly seq: number };
@@ -39,16 +39,9 @@ const canonical = (value: unknown): string => canonicalJson(value as JsonValue);
  * including which turns failed and how.
  */
 export function scriptFromLedger(ledger: RunLedger): ScriptedTurn[] {
-  return recordedTurns(ledger).map(({ event }) => {
-    if (event.type === "model.failed") return { failWith: event.error };
-    const calls = event.message.toolCalls ?? [];
-    return {
-      say: event.message.content,
-      ...(calls.length > 0 ? { callTools: calls.map((c) => ({ id: c.id, name: c.name, args: c.args })) } : {}),
-      usage: { promptTokens: event.usage.promptTokens, completionTokens: event.usage.completionTokens },
-      stopReason: event.stopReason,
-    };
-  });
+  return recordedTurns(ledger).map(({ event }) =>
+    event.type === "model.failed" ? { failWith: event.error } : turnOf(event),
+  );
 }
 
 export type ReplayProviderOptions = {
@@ -252,11 +245,10 @@ export async function reexecute(ledger: RunLedger, options: ReexecuteOptions = {
   for (const entry of ledger.entries) {
     if (entry.event.type !== "run.resumed") continue;
     if (result.outcome.status !== "suspended") break;
-    const { approved, by, note } = entry.event;
     result = await resume(result.ledger, {
       ...shared,
-      decision: { approved, by, ...(note !== undefined ? { note } : {}) },
-      deps: { clock: manualClock(entry.at), rng: seededRng(ledger.seed), ids: sequentialIds() },
+      decision: decisionOf(entry.event),
+      deps: { clock: manualClock(entry.at), rng: seededRng(ledger.seed), ids: sequentialIds(idCounts(result.ledger)) },
     });
   }
 

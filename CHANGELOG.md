@@ -5,6 +5,76 @@ Notable changes to Escapement. The format follows
 [semver](https://semver.org/). While the major version is `0`, minor releases
 may change behaviour — including eval scores, which the baseline records.
 
+## [Unreleased]
+
+Fixes for the gaps found in a review of 0.3.0. Five new ADRs (0023–0027).
+Still zero runtime dependencies. One new eval case, which the gate reports as
+new until the next release records it.
+
+### Fixed
+
+- **Resumed runs reuse no ids.** `resume()` restarted step numbering at
+  `step-0001`, colliding with the first half of the run, including the call ids
+  `textProvider` derives from step ids. `sequentialIds(start)` and
+  `idCounts(ledger)` carry numbering on; `resume` and `reexecute` use them.
+- **A reply cut off at `max_tokens` is repaired, not finalized.** It routes to
+  a repair turn with `model.truncated`, and its tool calls do not run.
+- **History packs whole turns, newest first.** One large older tool result no
+  longer pushes the newest turn out of the window, and packing never separates
+  a tool result from its call. `Section.fillFrom`, `ContextItem.group` and
+  `conversationItems()` are new; the messages-mode elision note is a `user`
+  message. New grader `latestTurnKept()`.
+  ([ADR-0023](docs/adr/0023-history-packs-whole-turns-newest-first.md))
+- **A tool result that is not JSON** fails with a fatal `tool.invalid_result`
+  naming the tool, instead of breaking the run later.
+- **Effects are interrupted.** A hung provider or tool no longer holds a run
+  open past `maxWallClockMs`, and an abort takes effect at once, backoff
+  included. `Clock` gains an optional `setTimer`, and `sleep(ms, signal?)`.
+  ([ADR-0024](docs/adr/0024-interruptible-effects.md))
+- **Tool retries back off** exponentially with jitter, like model retries, and
+  both honour `error.detail.retryAfterMs` (`retryDelayMs`).
+- **`replay()` checks usage and outcome**, not only phases, and reports
+  differences in `mismatches`.
+- **Pipeline handoffs use SHA-256** (`secureDigest`) instead of the 32-bit
+  `digest()`. Handoffs stored by 0.3.0 fail `verifyPipeline` until re-digested.
+- **Duplicate tool-call ids** in one reply are repaired with
+  `model.duplicate_call_ids` before any tool runs.
+- The README quickstart imports `replay`.
+
+### Added
+
+- **Per-call approval.** A decision covers only the gated calls in a batch, and
+  `ResumeDecision.calls` decides them by call id. Declined calls' observations
+  rejoin the batch's results in call order.
+  ([ADR-0025](docs/adr/0025-per-call-approval.md))
+- `ToolDefinition.timeoutMs`: one attempt's time limit, failing transient with
+  `tool.timeout`. (ADR-0024)
+- `ToolDefinition.maxResultChars`: cap a tool's result, with a note saying how
+  much was cut. `ToolRegistry.invoke` applies it, so callers of `invoke` see
+  what the ledger records.
+- `Budget.maxOutputTokens`: sent to the provider and reserved in the
+  prospective token check.
+- `PipelineResult.awaiting` says what a suspended pipeline waits for.
+- **`AssistantMessage.providerData`**: opaque data a provider needs to send a
+  turn back, such as thinking blocks. Recorded in the ledger, free against the
+  context budget, and carried by scripted turns. `withContent()` rewrites a
+  message's text and drops data that would no longer match.
+  ([ADR-0026](docs/adr/0026-opaque-provider-data-on-assistant-messages.md))
+- **`RunOptions.onWarning`** reports `provider.zero_usage` when a successful
+  model call reports no tokens, which leaves the token budget blind. New grader
+  `usageReported()` finds the same thing in a ledger, and `isZeroUsage()` is
+  the test both use.
+  ([ADR-0027](docs/adr/0027-run-warnings.md))
+- `examples/anthropic-provider.ts`, an adapter over the official Anthropic SDK
+  (a devDependency only). It keeps thinking blocks in `providerData`.
+
+### Changed
+
+- A 0.3.0 ledger in which a decline covered an ungated call beside a gated one
+  no longer replays: the ungated call now runs. (ADR-0025)
+- A run that hits the wall clock during a backoff halts from `backoff`, one
+  entry earlier than before. (ADR-0024)
+
 ## [0.3.0] — 2026-11-25
 
 Seven gaps found while building a four-agent planner, implementer, tester and

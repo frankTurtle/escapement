@@ -46,6 +46,7 @@ export {
   toolCalls,
   contextReports,
   elapsedMs,
+  idCounts,
   trajectoryFingerprint,
   serializeLedger,
   parseLedger,
@@ -55,8 +56,8 @@ export type { RunLedger, LedgerEntry, ReplayResult, Divergence, Recorder, ToolCa
 export { passthroughAssembler, trimFinalizer } from "./assembler.ts";
 export type { ContextAssembler, AssemblyRequest, Finalizer } from "./assembler.ts";
 
-export { run, resume } from "./runtime.ts";
-export type { RunOptions, RunResult, RunDeps, ResumeOptions, ResumeDecision } from "./runtime.ts";
+export { run, resume, decisionOf } from "./runtime.ts";
+export type { RunOptions, RunResult, RunDeps, ResumeOptions, ResumeDecision, RunWarning } from "./runtime.ts";
 
 export { toMermaid, toMarkdownTable } from "./diagram.ts";
 export { renderStateMachineDoc } from "./doc.ts";

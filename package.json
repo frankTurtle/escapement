@@ -67,6 +67,7 @@
     "prepublishOnly": "npm run verify && npm run build"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
     "@types/node": "^24.0.0",
     "typescript": "^5.9.0"
   }

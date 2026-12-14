@@ -8,6 +8,9 @@ export type ModelUsage = {
   readonly completionTokens: number;
 };
 
+/** A call that reported no tokens at all, which a token budget cannot see (ADR-0027). */
+export const isZeroUsage = (usage: ModelUsage): boolean => usage.promptTokens === 0 && usage.completionTokens === 0;
+
 /**
  * Why the model stopped. The orchestrator routes on this, so it is a closed set
  * rather than a provider-specific string.

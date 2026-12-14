@@ -22,6 +22,8 @@ export {
   contextWithinBudget,
   sectionNeverStarved,
   contextInvariant,
+  latestTurnKept,
+  usageReported,
   replaysExactly,
   allToolCallsSucceeded,
   editDistance,

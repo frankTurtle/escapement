@@ -11,8 +11,9 @@ import {
 import { EventType, Phase, isLegalTransition, isTerminal } from "./phases.ts";
 import type { RunEvent } from "./events.ts";
 import type { Effect } from "./effects.ts";
+import type { StopReason } from "../providers/provider.ts";
 import {
-  backoffDelayMs,
+  retryDelayMs,
   type Budget,
   type Outcome,
   type RunConfig,
@@ -69,15 +70,22 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
     case EventType.ContextAssembled: {
       // Prospective enforcement: refuse a call we cannot afford rather than
       // discovering afterwards that it put us over.
-      const projected = state.usage.totalTokens + event.context.tokens;
+      // The reply costs tokens too; reserve its ceiling when one is declared.
+      const reply = config.budget.maxOutputTokens ?? 0;
+      const projected = state.usage.totalTokens + event.context.tokens + reply;
       if (projected > config.budget.maxTotalTokens) {
         return halt(
           base,
           event,
           budgetExceeded(
             "budget.tokens",
-            `Assembled context of ${event.context.tokens} tokens would take the run to ${projected}, over the ${config.budget.maxTotalTokens} token budget.`,
-            { assembled: event.context.tokens, spent: state.usage.totalTokens, limit: config.budget.maxTotalTokens },
+            `Assembled context of ${event.context.tokens} tokens${reply > 0 ? ` plus a ${reply} token reply` : ""} would take the run to ${projected}, over the ${config.budget.maxTotalTokens} token budget.`,
+            {
+              assembled: event.context.tokens,
+              ...(reply > 0 ? { reservedForReply: reply } : {}),
+              spent: state.usage.totalTokens,
+              limit: config.budget.maxTotalTokens,
+            },
           ),
         );
       }
@@ -103,7 +111,7 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
         attempt: 1,
         consecutiveFailures: 0,
       };
-      return step(next, event, Phase.Route, [], [routeDecision(event.message.content, event.message.toolCalls, at)]);
+      return step(next, event, Phase.Route, [], [routeDecision(event.message.content, event.message.toolCalls, event.stopReason, at)]);
     }
 
     case EventType.ModelFailed:
@@ -122,8 +130,7 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
           ),
         );
       }
-      const gated = config.approvalRequired ?? [];
-      if (event.calls.some((c) => gated.includes(c.name))) {
+      if (event.calls.some((c) => isGated(config, c))) {
         // Stop before the effect: approval is about whether the call may run
         // at all, so it cannot be asked for once it is running (ADR-0019).
         const outcome: Outcome = { status: "suspended", awaiting: { kind: "approval", calls: event.calls } };
@@ -147,12 +154,16 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
       const showstopper = event.results.find((r) => r.error?.class === Failure.Fatal);
       if (showstopper?.error) return abort(base, event, showstopper.error);
 
-      const messages: Message[] = event.results.map((r) => toolResult(r.call, r.content, !r.ok));
+      // Declined calls from the same batch rejoin here, so the model sees one
+      // observation per call, in the order it made them (ADR-0025).
+      const results = event.results.map((r) => toolResult(r.call, r.content, !r.ok));
+      const messages: Message[] = state.held.length === 0 ? results : inCallOrder(state.pendingCalls, [...results, ...state.held]);
       const anyFailed = event.results.some((r) => !r.ok);
       const allFailed = event.results.length > 0 && event.results.every((r) => !r.ok);
       const withUsage: RunState = {
         ...base,
         pendingCalls: [],
+        held: [],
         usage: {
           ...state.usage,
           toolCalls: state.usage.toolCalls + event.results.length,
@@ -179,13 +190,20 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
         pausedMs: state.pausedMs + Math.max(0, at - state.now),
         outcome: null,
       };
-      if (event.approved) {
-        return step(resumed, event, Phase.Tools, [{ kind: "execute-tools", calls: state.pendingCalls }]);
-      }
+      // The decision covers the gated calls only; a call nobody had to approve
+      // runs either way. `calls` overrides `approved` per call id (ADR-0025).
       const reason = `Not run: ${event.by} declined to approve this call.${event.note ? ` ${event.note}` : ""}`;
-      const messages = state.pendingCalls.map((c) => toolResult(c, reason, true));
+      const runnable: ToolCall[] = [];
+      const declined: Message[] = [];
+      for (const c of state.pendingCalls) {
+        if (!isGated(config, c) || (event.calls?.[c.id] ?? event.approved)) runnable.push(c);
+        else declined.push(toolResult(c, reason, true));
+      }
+      if (runnable.length > 0) {
+        return step({ ...resumed, held: declined }, event, Phase.Tools, [{ kind: "execute-tools", calls: runnable }]);
+      }
       // A decline is information, not a mistake: no corrective turn, no failure.
-      return toObserve({ ...resumed, pendingCalls: [] }, event, messages, { corrective: false, failed: false });
+      return toObserve({ ...resumed, pendingCalls: [] }, event, declined, { corrective: false, failed: false });
     }
 
     case EventType.OutputFinalized: {
@@ -202,8 +220,53 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
 // Routing helpers
 // ---------------------------------------------------------------------------
 
-function routeDecision(content: string, toolCalls: readonly ToolCall[] | undefined, at: number): RunEvent {
-  if (toolCalls && toolCalls.length > 0) return { type: EventType.RouteTools, at, calls: toolCalls };
+/** Does this call need a person's approval before it runs (ADR-0019)? */
+const isGated = (config: RunConfig, call: ToolCall): boolean => config.approvalRequired?.includes(call.name) === true;
+
+/** Tool observations reordered to match the calls that produced them. */
+function inCallOrder(calls: readonly ToolCall[], observations: readonly Message[]): Message[] {
+  const byId = new Map(observations.flatMap((m) => (m.role === "tool" ? [[m.callId, m] as const] : [])));
+  return calls.flatMap((c) => byId.get(c.id) ?? []);
+}
+
+function routeDecision(
+  content: string,
+  toolCalls: readonly ToolCall[] | undefined,
+  stopReason: StopReason,
+  at: number,
+): RunEvent {
+  if (stopReason === "max_tokens") {
+    // Cut off mid-reply. The text is not an answer and any tool call may have
+    // lost its arguments, so neither is safe to act on. The model can fix it
+    // by being shorter, which makes it a repair, not a failure (ADR-0005).
+    return {
+      type: EventType.RouteRepair,
+      at,
+      error: correctable(
+        "model.truncated",
+        "Your reply was cut off at the output token limit before it finished. Reply again, more concisely; if you were calling tools, make fewer or smaller calls.",
+      ),
+    };
+  }
+  if (toolCalls && toolCalls.length > 0) {
+    // Results are matched to calls by id, so two calls sharing one would make
+    // the observations ambiguous, and provider APIs reject the transcript.
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const { id } of toolCalls) (seen.has(id) ? repeated : seen).add(id);
+    if (repeated.size > 0) {
+      return {
+        type: EventType.RouteRepair,
+        at,
+        error: correctable(
+          "model.duplicate_call_ids",
+          `Several tool calls share the id(s) ${[...repeated].map((id) => `"${id}"`).join(", ")}. Give every call in a reply its own id.`,
+          { ids: [...repeated] },
+        ),
+      };
+    }
+    return { type: EventType.RouteTools, at, calls: toolCalls };
+  }
   if (content.trim().length === 0) {
     // Empty, no tool calls: the model said nothing at all. Common enough with
     // aggressive stop sequences that it deserves a named path rather than
@@ -237,7 +300,7 @@ function onModelFailed(
         );
       }
       const attempt = base.attempt + 1;
-      const delay = backoffDelayMs(base.attempt, config.retry);
+      const delay = retryDelayMs(base.attempt, config.retry, error);
       const next: RunState = {
         ...base,
         attempt,

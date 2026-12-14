@@ -1,4 +1,4 @@
-import { digest, type JsonValue } from "../core/json.ts";
+import { secureDigest, type JsonValue } from "../core/json.ts";
 import { budgetExceeded, invariant, type EscapementError } from "../core/errors.ts";
 import { replay, type RunLedger } from "./ledger.ts";
 import type { Outcome } from "./state.ts";
@@ -14,7 +14,8 @@ export type Handoff = {
   readonly parentRunId: string | null;
   readonly outcome: Outcome;
   readonly ledger: RunLedger;
-  /** `digest()` of the ledger, so a stored handoff can be checked against it. */
+  /** SHA-256 of the canonical ledger (`secureDigest`), so a stored handoff
+   *  can be checked against it. */
   readonly ledgerDigest: string;
 };
 
@@ -49,12 +50,16 @@ export type PipelineStatus = "completed" | "failed" | "halted" | "suspended";
 export type PipelineResult = {
   readonly id: string;
   readonly status: PipelineStatus;
-  /** Why it did not complete, when it did not. */
+  /** Why it did not complete, when it failed or halted. */
   readonly reason?: EscapementError;
+  /** What the last run is waiting for, when the pipeline is suspended. Resume
+   *  that run, swap it in with `handoffOf`, and pass the handoffs back as
+   *  `history` to carry on. */
+  readonly awaiting?: Extract<Outcome, { status: "suspended" }>["awaiting"];
   readonly handoffs: readonly Handoff[];
 };
 
-const digestOf = (ledger: RunLedger): string => digest(ledger as unknown as JsonValue);
+const digestOf = (ledger: RunLedger): string => secureDigest(ledger as unknown as JsonValue);
 
 /** A handoff for `result`, in the slot `previous` held. Use it after a resume. */
 export function handoffOf(previous: Handoff, result: RunResult): Handoff {
@@ -76,10 +81,11 @@ export function handoffOf(previous: Handoff, result: RunResult): Handoff {
 export async function pipeline(options: PipelineOptions): Promise<PipelineResult> {
   const maxHandoffs = options.maxHandoffs ?? 8;
   const handoffs: Handoff[] = [...(options.history ?? [])];
-  const finish = (status: PipelineStatus, reason?: EscapementError): PipelineResult => ({
+  const finish: Finish = (status, reason, awaiting) => ({
     id: options.id,
     status,
     ...(reason ? { reason } : {}),
+    ...(awaiting ? { awaiting } : {}),
     handoffs,
   });
 
@@ -132,13 +138,15 @@ export async function pipeline(options: PipelineOptions): Promise<PipelineResult
   return finish("completed");
 }
 
-function stopped(
-  handoff: Handoff,
-  finish: (status: PipelineStatus, reason?: EscapementError) => PipelineResult,
-): PipelineResult {
+type Finish = (status: PipelineStatus, reason?: EscapementError, awaiting?: PipelineResult["awaiting"]) => PipelineResult;
+
+/** The pipeline's result when `handoff` did not complete. */
+function stopped(handoff: Handoff, finish: Finish): PipelineResult {
   const outcome = handoff.outcome;
-  if (outcome.status === "failed" || outcome.status === "halted") return finish(outcome.status, outcome.error);
-  return finish("suspended");
+  invariant(outcome.status !== "completed", "a completed handoff does not stop the pipeline");
+  return outcome.status === "suspended"
+    ? finish("suspended", undefined, outcome.awaiting)
+    : finish(outcome.status, outcome.error);
 }
 
 export type PipelineProblem = { readonly seq: number; readonly problem: string };
@@ -147,7 +155,10 @@ export type PipelineProblem = { readonly seq: number; readonly problem: string }
  * Check every link in a pipeline (ADR-0020). Empty means sound.
  *
  * Use it on a pipeline read back from storage: it catches an edited ledger, a
- * handoff moved out of order, and a ledger swapped for another run's.
+ * handoff moved out of order, and a ledger swapped for another run's. The
+ * digest is SHA-256, so an edit cannot be hidden by forging a collision; it
+ * is not a signature, so whoever can rewrite the digest can still rewrite
+ * the handoff.
  */
 export function verifyPipeline(result: PipelineResult): readonly PipelineProblem[] {
   const problems: PipelineProblem[] = [];

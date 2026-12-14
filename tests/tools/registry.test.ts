@@ -106,3 +106,31 @@ describe("readOnly", () => {
     assert.equal(registry.get("write")?.readOnly, undefined, "absent means not safe to parallelise or retry");
   });
 });
+
+describe("tool results must be JSON", () => {
+  const ctx = { runId: "r", stepId: "tool-0001", clock: manualClock(0) };
+  const call = { id: "c1", name: "bad", args: {} };
+  const empty = { type: "object", properties: {} } as const;
+
+  for (const [label, value, named] of [
+    ["undefined", undefined, "undefined"],
+    ["a Date", new Date(0), "Date"],
+    ["a bigint", 1n, "bigint"],
+    ["NaN", Number.NaN, "number"],
+  ] as const) {
+    test(`a handler returning ${label} fails with tool.invalid_result`, async () => {
+      const registry = createRegistry([tool("bad", "b", empty, () => value as never)]);
+      const result = await registry.invoke(call, ctx);
+      assert.equal(result.ok, false);
+      assert.ok(!result.ok && result.error.code === "tool.invalid_result");
+      assert.ok(!result.ok && result.error.class === "fatal");
+      assert.ok(!result.ok && result.error.message.includes(named));
+    });
+  }
+
+  test("plain JSON values pass through", async () => {
+    const registry = createRegistry([tool("bad", "b", empty, () => ({ a: [1, "x", null] }))]);
+    const result = await registry.invoke(call, ctx);
+    assert.deepEqual(result, { ok: true, value: { a: [1, "x", null] } });
+  });
+});
