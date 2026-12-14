@@ -11,6 +11,7 @@ import {
 import { EventType, Phase, isLegalTransition, isTerminal } from "./phases.ts";
 import type { RunEvent } from "./events.ts";
 import type { Effect } from "./effects.ts";
+import type { StopReason } from "../providers/provider.ts";
 import {
   backoffDelayMs,
   type Budget,
@@ -103,7 +104,7 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
         attempt: 1,
         consecutiveFailures: 0,
       };
-      return step(next, event, Phase.Route, [], [routeDecision(event.message.content, event.message.toolCalls, at)]);
+      return step(next, event, Phase.Route, [], [routeDecision(event.message.content, event.message.toolCalls, event.stopReason, at)]);
     }
 
     case EventType.ModelFailed:
@@ -202,7 +203,25 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
 // Routing helpers
 // ---------------------------------------------------------------------------
 
-function routeDecision(content: string, toolCalls: readonly ToolCall[] | undefined, at: number): RunEvent {
+function routeDecision(
+  content: string,
+  toolCalls: readonly ToolCall[] | undefined,
+  stopReason: StopReason,
+  at: number,
+): RunEvent {
+  if (stopReason === "max_tokens") {
+    // Cut off mid-reply. The text is not an answer and any tool call may have
+    // lost its arguments, so neither is safe to act on. The model can fix it
+    // by being shorter, which makes it a repair, not a failure (ADR-0005).
+    return {
+      type: EventType.RouteRepair,
+      at,
+      error: correctable(
+        "model.truncated",
+        "Your reply was cut off at the output token limit before it finished. Reply again, more concisely; if you were calling tools, make fewer or smaller calls.",
+      ),
+    };
+  }
   if (toolCalls && toolCalls.length > 0) return { type: EventType.RouteTools, at, calls: toolCalls };
   if (content.trim().length === 0) {
     // Empty, no tool calls: the model said nothing at all. Common enough with

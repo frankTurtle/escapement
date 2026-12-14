@@ -311,3 +311,31 @@ describe("purity", () => {
     }
   });
 });
+
+describe("a reply cut off at max_tokens", () => {
+  test("a truncated answer is repaired, not finalized", () => {
+    const { state, trace } = drive([
+      started,
+      assembled,
+      { type: EventType.ModelSucceeded, at: 2, message: assistant("The answer is"), usage, stopReason: "max_tokens" },
+    ]);
+    assert.deepEqual(trace.slice(-3), ["model->route", "route->observe", "observe->assemble"]);
+    assert.equal(state.outcome, null);
+    assert.equal(state.usage.correctiveTurns, 1);
+    const last = state.transcript[state.transcript.length - 1];
+    assert.equal(last?.role, "user");
+    assert.match(last?.content ?? "", /cut off at the output token limit/);
+  });
+
+  test("tool calls in a truncated reply are not run", () => {
+    const call = { id: "c1", name: "search", args: { q: "x" } };
+    const { state, trace } = drive([
+      started,
+      assembled,
+      { type: EventType.ModelSucceeded, at: 2, message: assistant("", [call]), usage, stopReason: "max_tokens" },
+    ]);
+    assert.ok(!trace.includes("route->tools"));
+    assert.equal(state.usage.toolCalls, 0);
+    assert.deepEqual(state.pendingCalls, []);
+  });
+});
