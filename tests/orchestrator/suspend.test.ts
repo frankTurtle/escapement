@@ -282,3 +282,66 @@ describe("ids after a resume", () => {
     assert.equal(ids.next("tool"), "tool-0001");
   });
 });
+
+describe("per-call decisions (ADR-0025)", () => {
+  const readCall = { id: "r1", name: "read", args: {} };
+  const otherCommit = { id: "c2", name: "commit", args: { message: "other" } };
+  const batch = (calls: readonly { id: string; name: string; args: Record<string, string> }[]): readonly RunEvent[] => [
+    toSuspension[0] as RunEvent,
+    toSuspension[1] as RunEvent,
+    { type: EventType.ModelSucceeded, at: 2, message: assistant("", calls), usage, stopReason: "tool_use" },
+  ];
+
+  test("declining the gated call still runs the ungated one beside it, and observations keep call order", () => {
+    const { state } = drive(batch([commitCall, readCall]));
+    const t = reduce(state, { type: EventType.RunResumed, at: 3, approved: false, by: "ana" }, gated);
+    assert.equal(t.state.phase, Phase.Tools);
+    assert.deepEqual(t.effects, [{ kind: "execute-tools", calls: [readCall] }]);
+
+    const { state: after } = drive(
+      [{ type: EventType.ToolsCompleted, at: 4, results: [{ call: readCall, ok: true, content: "read ok", durationMs: 0, attempts: 1 }] }],
+      gated,
+      t.state,
+    );
+    const observed = after.transcript.slice(-2);
+    assert.deepEqual(
+      observed.map((m) => (m.role === "tool" ? [m.callId, m.isError] : null)),
+      [["c1", true], ["r1", false]],
+    );
+    assert.deepEqual(after.held, []);
+    assert.equal(after.usage.toolCalls, 1, "the declined call never ran");
+  });
+
+  test("calls overrides approved per call id", () => {
+    const { state } = drive(batch([commitCall, otherCommit]));
+    const t = reduce(
+      state,
+      { type: EventType.RunResumed, at: 3, approved: true, by: "ana", calls: { c2: false } },
+      gated,
+    );
+    assert.deepEqual(t.effects, [{ kind: "execute-tools", calls: [commitCall] }]);
+    assert.equal(t.state.held.length, 1);
+    assert.ok(t.state.held[0]?.role === "tool" && t.state.held[0].callId === "c2");
+  });
+
+  test("resume() records per-call decisions, and reexecute replays them", async () => {
+    const { def, commits } = commitTool();
+    const script: readonly ScriptedTurn[] = [
+      { say: "", callTools: [{ id: "a", name: "commit", args: { message: "one" } }, { id: "b", name: "commit", args: { message: "two" } }] },
+      { say: "done" },
+    ];
+    const first = await run({ goal: "g", provider: scriptedProvider(script), tools: createRegistry([def]), deps: { clock: manualClock(0) } });
+    const done = await resume(first.ledger, {
+      decision: { approved: false, by: "ana", calls: { a: true } },
+      provider: scriptedProvider(script.slice(1)),
+      tools: createRegistry([def]),
+      deps: { clock: manualClock(10) },
+    });
+    assert.equal(done.outcome.status, "completed");
+    assert.deepEqual(commits, ["one"]);
+    const resumed = done.ledger.entries.find((e) => e.event.type === "run.resumed");
+    assert.ok(resumed?.event.type === "run.resumed" && resumed.event.calls?.["a"] === true);
+    const again = await reexecute(done.ledger, { tools: [def] });
+    assert.equal(again.identical, true, `diverged at ${again.firstDifference}`);
+  });
+});

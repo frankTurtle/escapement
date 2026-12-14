@@ -173,7 +173,9 @@ call three times and then an abort.
 The run stops in `suspended` before the call, and returns its ledger. Store it;
 when someone decides, `resume(ledger, { decision: { approved, by, note } })`
 rebuilds the state from the ledger and carries on. Approved calls run; declined
-ones go back to the model as an observation naming who declined. Time spent
+ones go back to the model as an observation naming who declined. The decision
+covers only the calls that needed approval, and `calls: { [callId]: boolean }`
+decides them one by one ([ADR-0025](docs/adr/0025-per-call-approval.md)). Time spent
 waiting does not count against the wall-clock budget
 ([ADR-0019](docs/adr/0019-suspended-phase-and-resume.md)).
 

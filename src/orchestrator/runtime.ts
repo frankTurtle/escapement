@@ -122,6 +122,12 @@ export type ResumeDecision = {
   /** Who decided. Required, and recorded in the ledger. */
   readonly by: string;
   readonly note?: string;
+  /**
+   * Per-call decisions by call id (ADR-0025). A gated call named here takes
+   * this value; the rest take `approved`. Calls that never needed approval
+   * run regardless.
+   */
+  readonly calls?: Readonly<Record<string, boolean>>;
 };
 
 export type ResumeOptions = Omit<RunOptions, "goal" | "runId" | "seed" | "config" | "parentRunId"> & {
@@ -148,7 +154,7 @@ export async function resume(ledger: RunLedger, options: ResumeOptions): Promise
   invariant(options.decision.by.trim().length > 0, "a resume decision must say who made it");
 
   const clock = options.deps?.clock ?? systemClock;
-  const { approved, by, note } = options.decision;
+  const { approved, by, note, calls } = options.decision;
 
   return drive({
     options,
@@ -166,7 +172,14 @@ export async function resume(ledger: RunLedger, options: ResumeOptions): Promise
     parentRunId: ledger.parentRunId,
     state: replayed.state,
     history: ledger.entries,
-    first: { type: EventType.RunResumed, at: clock.now(), approved, by, ...(note !== undefined ? { note } : {}) },
+    first: {
+      type: EventType.RunResumed,
+      at: clock.now(),
+      approved,
+      by,
+      ...(note !== undefined ? { note } : {}),
+      ...(calls !== undefined ? { calls: { ...calls } } : {}),
+    },
   });
 }
 

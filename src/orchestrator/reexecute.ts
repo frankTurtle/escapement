@@ -252,10 +252,10 @@ export async function reexecute(ledger: RunLedger, options: ReexecuteOptions = {
   for (const entry of ledger.entries) {
     if (entry.event.type !== "run.resumed") continue;
     if (result.outcome.status !== "suspended") break;
-    const { approved, by, note } = entry.event;
+    const { approved, by, note, calls } = entry.event;
     result = await resume(result.ledger, {
       ...shared,
-      decision: { approved, by, ...(note !== undefined ? { note } : {}) },
+      decision: { approved, by, ...(note !== undefined ? { note } : {}), ...(calls !== undefined ? { calls } : {}) },
       deps: { clock: manualClock(entry.at), rng: seededRng(ledger.seed), ids: sequentialIds(idCounts(result.ledger)) },
     });
   }

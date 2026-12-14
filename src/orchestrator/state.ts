@@ -118,6 +118,9 @@ export type RunState = {
   readonly step: number;
   readonly transcript: readonly Message[];
   readonly pendingCalls: readonly ToolCall[];
+  /** Observations for declined calls, waiting to join the results of the
+   *  approved calls from the same batch, in call order (ADR-0025). */
+  readonly held: readonly Message[];
   readonly context: AssembledContext | null;
   /** Candidate answer, awaiting finalisation. */
   readonly draft: string | null;
@@ -141,6 +144,7 @@ export function initialState(runId: string, goal: string, startedAt: number): Ru
     step: 0,
     transcript: [],
     pendingCalls: [],
+    held: [],
     context: null,
     draft: null,
     usage: ZERO_USAGE,

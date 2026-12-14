@@ -41,4 +41,7 @@ export type RunEvent =
       /** Who decided. Recorded so the ledger says who let the call run. */
       readonly by: string;
       readonly note?: string;
+      /** Per-call decisions by call id, overriding `approved` for the calls
+       *  they name (ADR-0025). */
+      readonly calls?: Readonly<Record<string, boolean>>;
     };

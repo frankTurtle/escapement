@@ -148,12 +148,19 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
       const showstopper = event.results.find((r) => r.error?.class === Failure.Fatal);
       if (showstopper?.error) return abort(base, event, showstopper.error);
 
-      const messages: Message[] = event.results.map((r) => toolResult(r.call, r.content, !r.ok));
+      // Declined calls from the same batch rejoin here, so the model sees one
+      // observation per call, in the order it made them (ADR-0025).
+      const position = new Map(state.pendingCalls.map((c, i) => [c.id, i]));
+      const at = (m: Message): number => (m.role === "tool" ? (position.get(m.callId) ?? 0) : 0);
+      const messages: Message[] = [...event.results.map((r) => toolResult(r.call, r.content, !r.ok)), ...state.held].sort(
+        (a, b) => at(a) - at(b),
+      );
       const anyFailed = event.results.some((r) => !r.ok);
       const allFailed = event.results.length > 0 && event.results.every((r) => !r.ok);
       const withUsage: RunState = {
         ...base,
         pendingCalls: [],
+        held: [],
         usage: {
           ...state.usage,
           toolCalls: state.usage.toolCalls + event.results.length,
@@ -180,13 +187,18 @@ export function reduce(state: RunState, event: RunEvent, config: RunConfig): Tra
         pausedMs: state.pausedMs + Math.max(0, at - state.now),
         outcome: null,
       };
-      if (event.approved) {
-        return step(resumed, event, Phase.Tools, [{ kind: "execute-tools", calls: state.pendingCalls }]);
-      }
+      // The decision covers the gated calls only; a call nobody had to approve
+      // runs either way. `calls` overrides `approved` per call id (ADR-0025).
+      const gated = config.approvalRequired ?? [];
+      const allowed = (c: ToolCall): boolean => !gated.includes(c.name) || (event.calls?.[c.id] ?? event.approved);
+      const runnable = state.pendingCalls.filter(allowed);
       const reason = `Not run: ${event.by} declined to approve this call.${event.note ? ` ${event.note}` : ""}`;
-      const messages = state.pendingCalls.map((c) => toolResult(c, reason, true));
+      const declined = state.pendingCalls.filter((c) => !allowed(c)).map((c) => toolResult(c, reason, true));
+      if (runnable.length > 0) {
+        return step({ ...resumed, held: declined }, event, Phase.Tools, [{ kind: "execute-tools", calls: runnable }]);
+      }
       // A decline is information, not a mistake: no corrective turn, no failure.
-      return toObserve({ ...resumed, pendingCalls: [] }, event, messages, { corrective: false, failed: false });
+      return toObserve({ ...resumed, pendingCalls: [] }, event, declined, { corrective: false, failed: false });
     }
 
     case EventType.OutputFinalized: {

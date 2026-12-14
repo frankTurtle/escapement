@@ -37,8 +37,8 @@ export function caseFromLedger(
   const approvals: ResumeDecision[] = [];
   for (const entry of ledger.entries) {
     if (entry.event.type !== "run.resumed") continue;
-    const { approved, by, note } = entry.event;
-    approvals.push({ approved, by, ...(note !== undefined ? { note } : {}) });
+    const { approved, by, note, calls } = entry.event;
+    approvals.push({ approved, by, ...(note !== undefined ? { note } : {}), ...(calls !== undefined ? { calls } : {}) });
   }
   return {
     id: options.id ?? ledger.runId,
