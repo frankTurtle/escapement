@@ -72,7 +72,7 @@ flowchart LR
 ## Quickstart
 
 ```ts
-import { run, createRegistry, tool, createAssembler, bm25Retriever } from "escapement";
+import { run, replay, createRegistry, tool, createAssembler, bm25Retriever } from "escapement";
 
 const tools = createRegistry([
   tool(
