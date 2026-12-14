@@ -333,6 +333,28 @@ export const latestTurnKept = (): Grader =>
     };
   });
 
+/**
+ * Every successful model call reported some tokens. A provider that reports
+ * zero leaves the token budget blind (ADR-0027); this finds it in any ledger,
+ * the run's `onWarning` hook finds it live.
+ */
+export const usageReported = (): Grader =>
+  grader("usage-reported", ({ ledger }) => {
+    let calls = 0;
+    let silent = 0;
+    for (const { event } of ledger.entries) {
+      if (event.type !== "model.succeeded") continue;
+      calls += 1;
+      if (event.usage.promptTokens === 0 && event.usage.completionTokens === 0) silent += 1;
+    }
+    return {
+      score: silent === 0 ? 1 : 0,
+      passed: silent === 0,
+      reason: silent === 0 ? `all ${calls} model call(s) reported usage` : `${silent} of ${calls} model call(s) reported zero tokens`,
+      detail: { calls, silent },
+    };
+  });
+
 /** Assert against the assembly reports directly. */
 export function contextInvariant(
   id: string,

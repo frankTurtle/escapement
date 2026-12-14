@@ -7,7 +7,7 @@ may change behaviour — including eval scores, which the baseline records.
 
 ## [Unreleased]
 
-Fixes for the gaps found in a review of 0.3.0. Four new ADRs (0023–0026).
+Fixes for the gaps found in a review of 0.3.0. Five new ADRs (0023–0027).
 Still zero runtime dependencies. One new eval case, which the gate reports as
 new until the next release records it.
 
@@ -59,6 +59,10 @@ new until the next release records it.
   turn back, such as thinking blocks. Recorded in the ledger, free against the
   context budget, and carried by scripted turns.
   ([ADR-0026](docs/adr/0026-opaque-provider-data-on-assistant-messages.md))
+- **`RunOptions.onWarning`** reports `provider.zero_usage` when a successful
+  model call reports no tokens, which leaves the token budget blind. New grader
+  `usageReported()` finds the same thing in a ledger.
+  ([ADR-0027](docs/adr/0027-run-warnings.md))
 - `examples/anthropic-provider.ts`, an adapter over the official Anthropic SDK
   (a devDependency only). It keeps thinking blocks in `providerData`.
 

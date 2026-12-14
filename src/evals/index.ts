@@ -23,6 +23,7 @@ export {
   sectionNeverStarved,
   contextInvariant,
   latestTurnKept,
+  usageReported,
   replaysExactly,
   allToolCallsSucceeded,
   editDistance,

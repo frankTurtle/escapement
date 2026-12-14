@@ -31,6 +31,7 @@ The process itself is [ADR-0001](adr/0001-record-architecture-decisions.md).
 | [0024](adr/0024-interruptible-effects.md) | Effects are interrupted at the wall-clock budget, on abort, and at a tool's timeout | Accepted |
 | [0025](adr/0025-per-call-approval.md) | Approval decisions are per call, and cover only gated calls | Accepted |
 | [0026](adr/0026-opaque-provider-data-on-assistant-messages.md) | Assistant messages carry opaque provider data | Accepted |
+| [0027](adr/0027-run-warnings.md) | Runs report warnings through a hook, not the ledger | Accepted |
 
 > Gaps in the numbering are ADRs that land with a later feature branch. Numbers
 > are allocated when a decision is made, not when it is merged.

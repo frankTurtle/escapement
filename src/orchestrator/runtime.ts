@@ -56,6 +56,23 @@ export type RunOptions = {
   /** Called as each transition is recorded. For live tracing; the ledger is
    *  the durable record. */
   readonly onEntry?: (entry: LedgerEntry) => void;
+  /** Called when the run sees something worth a look that is not an error
+   *  (ADR-0027). Not recorded: the ledger already holds the evidence. */
+  readonly onWarning?: (warning: RunWarning) => void;
+};
+
+/**
+ * Something a run noticed that may make its numbers wrong without failing it.
+ *
+ * `provider.zero_usage`: a successful model call reported no tokens at all, so
+ * the token budget and usage figures cannot see it. Raised once per run, at the
+ * first such call (a resumed run counts afresh).
+ */
+export type RunWarning = {
+  readonly code: "provider.zero_usage";
+  readonly message: string;
+  readonly at: number;
+  readonly stepId: string;
 };
 
 export type RunResult = {
@@ -213,6 +230,7 @@ async function drive(setup: Drive): Promise<RunResult> {
   let state: RunState = setup.state;
   const events: RunEvent[] = [];
   const effects: Effect[] = [];
+  let warnedZeroUsage = false;
 
   const assemblyRequest = (): AssemblyRequest => ({
     runId,
@@ -314,6 +332,16 @@ async function drive(setup: Drive): Promise<RunResult> {
         try {
           const result = await provideModel(effect.context.messages, stepId, effect.attempt, signal);
           if (result.ok) {
+            const { usage } = result.value;
+            if (!warnedZeroUsage && usage.promptTokens === 0 && usage.completionTokens === 0) {
+              warnedZeroUsage = true;
+              options.onWarning?.({
+                code: "provider.zero_usage",
+                message: `Provider "${options.provider.name}" reported zero tokens for a successful call; token budgets cannot see it.`,
+                at: clock.now(),
+                stepId,
+              });
+            }
             return {
               type: EventType.ModelSucceeded,
               at: clock.now(),

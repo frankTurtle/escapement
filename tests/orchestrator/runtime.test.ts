@@ -1,6 +1,8 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { run } from "../../src/orchestrator/runtime.ts";
+import { run, type RunWarning } from "../../src/orchestrator/runtime.ts";
+import { usageReported } from "../../src/evals/graders.ts";
+import type { Grader } from "../../src/evals/types.ts";
 import { reexecute } from "../../src/orchestrator/reexecute.ts";
 import { Phase } from "../../src/orchestrator/phases.ts";
 import {
@@ -589,5 +591,35 @@ describe("maxResultChars", () => {
   test("capResult leaves short content alone and never exceeds the limit", () => {
     assert.equal(capResult("short", 100), "short");
     for (const max of [1, 10, 45, 46, 60, 1000]) assert.ok(capResult("z".repeat(5000), max).length <= max);
+  });
+});
+
+describe("a provider that reports zero usage (ADR-0027)", () => {
+  const silent = { promptTokens: 0, completionTokens: 0 };
+
+  test("raises one warning per run, at the first such call", async () => {
+    const warnings: RunWarning[] = [];
+    await go(
+      [
+        { say: "", callTools: [{ name: "search", args: { q: "a" } }], usage: silent },
+        { say: "done", usage: silent },
+      ],
+      { onWarning: (w) => warnings.push(w) },
+    );
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0]?.code, "provider.zero_usage");
+    assert.equal(warnings[0]?.stepId, "step-0001");
+  });
+
+  test("raises nothing when usage is reported, and usageReported grades the ledger", async () => {
+    const warnings: RunWarning[] = [];
+    const reported = await go([{ say: "done" }], { onWarning: (w) => warnings.push(w) });
+    assert.deepEqual(warnings, []);
+    const ok1 = usageReported().grade({ ledger: reported.ledger } as Parameters<Grader["grade"]>[0]);
+    assert.ok(!("then" in ok1) && ok1.passed);
+
+    const blind = await go([{ say: "done", usage: silent }]);
+    const bad = usageReported().grade({ ledger: blind.ledger } as Parameters<Grader["grade"]>[0]);
+    assert.ok(!("then" in bad) && !bad.passed && bad.detail?.["silent"] === 1);
   });
 });

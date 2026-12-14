@@ -72,8 +72,10 @@ Notes that save time:
 | `withinSteps` / `withinToolCalls` / `withinTokens` / `withinRetries` | Still efficient? |
 | `withinCorrectiveTurns(n)` | Is the model fixing its own mistakes more often? |
 | `usageEquals({...})` | Did a limit bite at exactly the declared point? |
+| `usageReported()` | Did every model call report tokens, so the budget could see it? |
 | `contextWithinBudget()` | Did any assembly overrun the window? |
 | `sectionNeverStarved(id)` | Did the model actually *see* what it needed? |
+| `latestTurnKept()` | Did the newest tool results reach the next window? |
 | `contextInvariant(id, fn, reason)` | Anything else about the assembly reports. |
 | `replaysExactly()` | Is the run still deterministic? |
 | `grader(id, fn, weight?)` | Anything bespoke. |
