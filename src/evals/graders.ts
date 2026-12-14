@@ -7,6 +7,7 @@ import {
   toolSequence,
 } from "../orchestrator/ledger.ts";
 import type { Outcome, Usage } from "../orchestrator/state.ts";
+import { isZeroUsage } from "../providers/provider.ts";
 import type { Grade, GradeContext, Grader } from "./types.ts";
 
 /** What a grader body returns: a grade without the id, which the helper fills in. */
@@ -345,12 +346,13 @@ export const usageReported = (): Grader =>
     for (const { event } of ledger.entries) {
       if (event.type !== "model.succeeded") continue;
       calls += 1;
-      if (event.usage.promptTokens === 0 && event.usage.completionTokens === 0) silent += 1;
+      if (isZeroUsage(event.usage)) silent += 1;
     }
+    const passed = silent === 0;
     return {
-      score: silent === 0 ? 1 : 0,
-      passed: silent === 0,
-      reason: silent === 0 ? `all ${calls} model call(s) reported usage` : `${silent} of ${calls} model call(s) reported zero tokens`,
+      score: passed ? 1 : 0,
+      passed,
+      reason: passed ? `all ${calls} model call(s) reported usage` : `${silent} of ${calls} model call(s) reported zero tokens`,
       detail: { calls, silent },
     };
   });

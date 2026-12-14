@@ -62,6 +62,17 @@ export const toolResult = (
   isError = false,
 ): ToolMessage => ({ role: "tool", callId: call.id, name: call.name, content, isError });
 
+/**
+ * The same message with new text. An assistant turn loses its provider data,
+ * which would no longer match (ADR-0026); use this whenever a message is
+ * rewritten, as the packer does.
+ */
+export function withContent<M extends Message>(message: M, content: string): M {
+  if (message.role !== "assistant") return { ...message, content };
+  const { providerData: _dropped, ...rest } = message as AssistantMessage;
+  return { ...rest, content } as M;
+}
+
 /** Flattens a message to the text that will actually occupy context budget. */
 export function messageText(message: Message): string {
   switch (message.role) {

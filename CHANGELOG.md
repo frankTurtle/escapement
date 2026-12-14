@@ -57,11 +57,13 @@ new until the next release records it.
 - `PipelineResult.awaiting` says what a suspended pipeline waits for.
 - **`AssistantMessage.providerData`**: opaque data a provider needs to send a
   turn back, such as thinking blocks. Recorded in the ledger, free against the
-  context budget, and carried by scripted turns.
+  context budget, and carried by scripted turns. `withContent()` rewrites a
+  message's text and drops data that would no longer match.
   ([ADR-0026](docs/adr/0026-opaque-provider-data-on-assistant-messages.md))
 - **`RunOptions.onWarning`** reports `provider.zero_usage` when a successful
   model call reports no tokens, which leaves the token budget blind. New grader
-  `usageReported()` finds the same thing in a ledger.
+  `usageReported()` finds the same thing in a ledger, and `isZeroUsage()` is
+  the test both use.
   ([ADR-0027](docs/adr/0027-run-warnings.md))
 - `examples/anthropic-provider.ts`, an adapter over the official Anthropic SDK
   (a devDependency only). It keeps thinking blocks in `providerData`.

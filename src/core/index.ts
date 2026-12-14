@@ -42,4 +42,4 @@ export type {
   AssistantMessage,
   ToolMessage,
 } from "./messages.ts";
-export { system, user, assistant, toolResult, messageText } from "./messages.ts";
+export { system, user, assistant, toolResult, messageText, withContent } from "./messages.ts";

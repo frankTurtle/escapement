@@ -19,8 +19,9 @@ it never reached the ledger, and every adapter would have had to build its own.
 - Escapement never reads it. It is recorded in the ledger with the message,
   passed back to the provider in later requests, and costs nothing against the
   context budget (`messageText` ignores it).
-- When the packer shortens an assistant message, it drops `providerData`,
-  because the data would no longer match the text.
+- `withContent(message, content)` rewrites a message's text and drops
+  `providerData`, because the data would no longer match. The packer uses it
+  when it shortens a message; a custom assembler should too.
 - `ScriptedTurn.providerData` carries it through `scriptedProvider`,
   `recordingProvider` and `scriptFromLedger`, so re-execution stays byte for
   byte.
@@ -36,4 +37,7 @@ suspend, resume and re-execution because the ledger holds it.
 
 Ledgers grow by whatever a provider stores there, and the context budget does
 not see it. A provider that stores a lot should know that its requests are
-larger than the packer's report says.
+larger than the packer's report says. Each `context.assembled` entry records
+the window it sent, so a turn's data is stored again at every later assembly:
+a ledger grows with the square of a long run's reasoning. Recording windows by
+reference is a possible later change.

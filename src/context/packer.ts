@@ -1,7 +1,7 @@
 import { fatal, invariant, type EscapementError } from "../core/errors.ts";
 import { ok, err, type Result } from "../core/result.ts";
 import type { JsonObject } from "../core/json.ts";
-import { assistant, messageText, type Message } from "../core/messages.ts";
+import { messageText, withContent, type Message } from "../core/messages.ts";
 import type { Tokenizer } from "./tokenizer.ts";
 import { Overflow, itemMessages, messagesText, type ContextItem, type Section } from "./sections.ts";
 
@@ -332,7 +332,5 @@ function truncateItem(
   if (headCost >= budget) return null;
   const shortened = tokenizer.truncate(last.content, budget - headCost);
   if (shortened.length === 0) return null;
-  // A shortened assistant turn no longer matches its provider data, so it goes.
-  const cut = last.role === "assistant" ? assistant(shortened, last.toolCalls) : ({ ...last, content: shortened } as Message);
-  return [...head, cut];
+  return [...head, withContent(last, shortened)];
 }

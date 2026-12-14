@@ -1,5 +1,5 @@
 import type { JsonObject, JsonValue } from "../core/json.ts";
-import { assistant, type AssistantMessage, type ToolCall } from "../core/messages.ts";
+import { assistant, type ToolCall } from "../core/messages.ts";
 import { fatal, type EscapementError } from "../core/errors.ts";
 import { ok, err } from "../core/result.ts";
 import type { ModelProvider, ModelRequest, ModelResponse, StopReason } from "./provider.ts";
@@ -129,15 +129,7 @@ export function recordingProvider(inner: ModelProvider): ModelProvider & { reado
 }
 
 /** A model response as the scripted turn that says it again, call ids included. */
-export function turnOf({
-  message,
-  usage,
-  stopReason,
-}: {
-  readonly message: AssistantMessage;
-  readonly usage: ModelResponse["usage"];
-  readonly stopReason: StopReason;
-}): ScriptedTurn {
+export function turnOf({ message, usage, stopReason }: ModelResponse): ScriptedTurn {
   const calls = message.toolCalls ?? [];
   return {
     say: message.content,

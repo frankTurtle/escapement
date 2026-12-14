@@ -113,9 +113,9 @@ export function createRegistry(tools: readonly ToolDefinition[]): ToolRegistry {
         }
         // The cap lives here, not in the runtime, so a caller of invoke() sees
         // the same result the transcript and the ledger will.
+        // Returned rendered, so the runtime does not serialise it again.
         if (outcome.ok && tool.maxResultChars !== undefined) {
-          const text = renderToolValue(outcome.value);
-          if (text.length > tool.maxResultChars) return ok(capResult(text, tool.maxResultChars));
+          return ok(capResult(renderToolValue(outcome.value), tool.maxResultChars));
         }
         return outcome;
       } catch (thrown) {

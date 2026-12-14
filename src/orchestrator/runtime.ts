@@ -4,7 +4,7 @@ import { sequentialIds, type IdFactory } from "../core/ids.ts";
 import { Failure, budgetExceeded, invariant, toEscapementError, transient } from "../core/errors.ts";
 import { err } from "../core/result.ts";
 import type { Message, ToolCall } from "../core/messages.ts";
-import type { ModelProvider } from "../providers/provider.ts";
+import { isZeroUsage, type ModelProvider } from "../providers/provider.ts";
 import { createRegistry, renderToolValue, type ToolRegistry } from "../tools/registry.ts";
 import { EventType, Phase, isAtRest } from "./phases.ts";
 import type { RunEvent } from "./events.ts";
@@ -333,7 +333,7 @@ async function drive(setup: Drive): Promise<RunResult> {
           const result = await provideModel(effect.context.messages, stepId, effect.attempt, signal);
           if (result.ok) {
             const { usage } = result.value;
-            if (!warnedZeroUsage && usage.promptTokens === 0 && usage.completionTokens === 0) {
+            if (!warnedZeroUsage && isZeroUsage(usage)) {
               warnedZeroUsage = true;
               options.onWarning?.({
                 code: "provider.zero_usage",
