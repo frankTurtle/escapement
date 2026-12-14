@@ -50,7 +50,8 @@ new until the next release records it.
 - `ToolDefinition.timeoutMs`: one attempt's time limit, failing transient with
   `tool.timeout`. (ADR-0024)
 - `ToolDefinition.maxResultChars`: cap a tool's result, with a note saying how
-  much was cut.
+  much was cut. `ToolRegistry.invoke` applies it, so callers of `invoke` see
+  what the ledger records.
 - `Budget.maxOutputTokens`: sent to the provider and reserved in the
   prospective token check.
 - `PipelineResult.awaiting` says what a suspended pipeline waits for.

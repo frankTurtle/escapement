@@ -1,6 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { run, capResult } from "../../src/orchestrator/runtime.ts";
+import { run } from "../../src/orchestrator/runtime.ts";
 import { reexecute } from "../../src/orchestrator/reexecute.ts";
 import { Phase } from "../../src/orchestrator/phases.ts";
 import {
@@ -13,7 +13,7 @@ import {
   parseLedger,
 } from "../../src/orchestrator/ledger.ts";
 import { scriptedProvider, type ScriptedTurn } from "../../src/providers/scripted.ts";
-import { createRegistry, tool } from "../../src/tools/registry.ts";
+import { capResult, createRegistry, tool } from "../../src/tools/registry.ts";
 import type { ObjectSchema } from "../../src/tools/schema.ts";
 import type { ModelProvider } from "../../src/providers/provider.ts";
 import { manualClock } from "../../src/core/clock.ts";
@@ -579,9 +579,15 @@ describe("maxResultChars", () => {
     assert.equal(again.identical, true, `diverged at ${again.firstDifference}`);
   });
 
+  test("invoke() applies the cap, so its callers see what the ledger records", async () => {
+    const big = tool("big", "Big.", querySchema, () => ({ rows: "y".repeat(500) }), { maxResultChars: 100 });
+    const ctx = { runId: "r", stepId: "tool-0001", clock: manualClock(0), signal: new AbortController().signal };
+    const r = await createRegistry([big]).invoke({ id: "c", name: "big", args: { q: "x" } }, ctx);
+    assert.ok(r.ok && typeof r.value === "string" && r.value.length <= 100 && r.value.startsWith('{"rows":"yyy'));
+  });
+
   test("capResult leaves short content alone and never exceeds the limit", () => {
     assert.equal(capResult("short", 100), "short");
-    assert.equal(capResult("abc", undefined), "abc");
     for (const max of [1, 10, 45, 46, 60, 1000]) assert.ok(capResult("z".repeat(5000), max).length <= max);
   });
 });

@@ -5,7 +5,7 @@ import { Failure, budgetExceeded, invariant, toEscapementError, transient } from
 import { err } from "../core/result.ts";
 import type { Message, ToolCall } from "../core/messages.ts";
 import type { ModelProvider } from "../providers/provider.ts";
-import { createRegistry, type ToolRegistry } from "../tools/registry.ts";
+import { createRegistry, renderToolValue, type ToolRegistry } from "../tools/registry.ts";
 import { EventType, Phase, isAtRest } from "./phases.ts";
 import type { RunEvent } from "./events.ts";
 import type { Effect } from "./effects.ts";
@@ -419,7 +419,7 @@ async function drive(setup: Drive): Promise<RunResult> {
 
     const durationMs = clock.now() - startedCall;
     if (last.ok) {
-      return { call, ok: true, content: capResult(renderToolValue(last.value), def?.maxResultChars), durationMs, attempts };
+      return { call, ok: true, content: renderToolValue(last.value), durationMs, attempts };
     }
     return {
       call,
@@ -453,21 +453,4 @@ async function drive(setup: Drive): Promise<RunResult> {
   };
 
   return { outcome, state, ledger };
-}
-
-function renderToolValue(value: unknown): string {
-  return typeof value === "string" ? value : JSON.stringify(value);
-}
-
-/**
- * Cut `content` to `max` characters, note included, so that a capped result
- * is never capped again when a ledger is re-executed.
- */
-export function capResult(content: string, max: number | undefined): string {
-  if (max === undefined || content.length <= max) return content;
-  const note = `\n[truncated: ${content.length} characters, showing the first `;
-  const tail = "]";
-  const keep = Math.max(0, max - note.length - tail.length - String(max).length);
-  if (keep === 0) return content.slice(0, max);
-  return `${content.slice(0, keep)}${note}${keep}${tail}`;
 }

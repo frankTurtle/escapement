@@ -46,7 +46,8 @@ export type ToolDefinition = {
   /**
    * Longest result, in characters, that goes into the transcript and the
    * ledger. A longer one is cut, with a note saying how much was dropped,
-   * and the note counts toward the limit. Absent means no limit.
+   * and the note counts toward the limit. Applied by `invoke`. Absent means
+   * no limit.
    */
   readonly maxResultChars?: number;
 };
@@ -110,6 +111,12 @@ export function createRegistry(tools: readonly ToolDefinition[]): ToolRegistry {
             ),
           );
         }
+        // The cap lives here, not in the runtime, so a caller of invoke() sees
+        // the same result the transcript and the ledger will.
+        if (outcome.ok && tool.maxResultChars !== undefined) {
+          const text = renderToolValue(outcome.value);
+          if (text.length > tool.maxResultChars) return ok(capResult(text, tool.maxResultChars));
+        }
         return outcome;
       } catch (thrown) {
         // A handler that throws is a handler with a bug. We classify it as fatal
@@ -119,6 +126,24 @@ export function createRegistry(tools: readonly ToolDefinition[]): ToolRegistry {
       }
     },
   };
+}
+
+/** A tool result as the model reads it: strings as they are, anything else as JSON. */
+export function renderToolValue(value: JsonValue): string {
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/**
+ * Cut `content` to `max` characters, note included, so that a capped result
+ * is never capped again when a ledger is re-executed.
+ */
+export function capResult(content: string, max: number): string {
+  if (content.length <= max) return content;
+  const note = `\n[truncated: ${content.length} characters, showing the first `;
+  const tail = "]";
+  const keep = Math.max(0, max - note.length - tail.length - String(max).length);
+  if (keep === 0) return content.slice(0, max);
+  return `${content.slice(0, keep)}${note}${keep}${tail}`;
 }
 
 function describe(value: unknown): string {
