@@ -1,6 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { run } from "../../src/orchestrator/runtime.ts";
+import { run, capResult } from "../../src/orchestrator/runtime.ts";
+import { reexecute } from "../../src/orchestrator/reexecute.ts";
 import { Phase } from "../../src/orchestrator/phases.ts";
 import {
   replay,
@@ -546,5 +547,28 @@ describe("maxOutputTokens", () => {
     await run({ goal: "g", provider, deps: deps(), config: { budget: { maxOutputTokens: 256 } } });
     await run({ goal: "g", provider, deps: deps() });
     assert.deepEqual(seen, [256, undefined]);
+  });
+});
+
+describe("maxResultChars", () => {
+  test("a long result is cut to the limit, note included, and re-executes identically", async () => {
+    const big = tool("big", "Big.", querySchema, () => "y".repeat(10_000), { readOnly: true, maxResultChars: 200 });
+    const { ledger } = await run({
+      goal: "g",
+      provider: scriptedProvider([{ say: "", callTools: [{ name: "big", args: { q: "x" } }] }, { say: "done" }]),
+      tools: createRegistry([big]),
+      deps: deps(),
+    });
+    const content = toolCalls(ledger)[0]?.content ?? "";
+    assert.ok(content.length <= 200, `got ${content.length}`);
+    assert.match(content, /\[truncated: 10000 characters, showing the first \d+\]$/);
+    const again = await reexecute(ledger, { tools: [big] });
+    assert.equal(again.identical, true, `diverged at ${again.firstDifference}`);
+  });
+
+  test("capResult leaves short content alone and never exceeds the limit", () => {
+    assert.equal(capResult("short", 100), "short");
+    assert.equal(capResult("abc", undefined), "abc");
+    for (const max of [1, 10, 45, 46, 60, 1000]) assert.ok(capResult("z".repeat(5000), max).length <= max);
   });
 });

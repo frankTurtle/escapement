@@ -43,6 +43,12 @@ export type ToolDefinition = {
    * wall-clock budget still applies.
    */
   readonly timeoutMs?: number;
+  /**
+   * Longest result, in characters, that goes into the transcript and the
+   * ledger. A longer one is cut, with a note saying how much was dropped,
+   * and the note counts toward the limit. Absent means no limit.
+   */
+  readonly maxResultChars?: number;
 };
 
 export type ToolRegistry = {
@@ -133,7 +139,12 @@ export function tool<const S extends ObjectSchema>(
   description: string,
   schema: S,
   handler: (args: InferArgs<S>, ctx: ToolContext) => JsonValue | Promise<JsonValue>,
-  options: { readonly readOnly?: boolean; readonly requiresApproval?: boolean; readonly timeoutMs?: number } = {},
+  options: {
+    readonly readOnly?: boolean;
+    readonly requiresApproval?: boolean;
+    readonly timeoutMs?: number;
+    readonly maxResultChars?: number;
+  } = {},
 ): ToolDefinition {
   const def: ToolDefinition = {
     name,
@@ -145,6 +156,7 @@ export function tool<const S extends ObjectSchema>(
     ...(options.readOnly === undefined ? {} : { readOnly: options.readOnly }),
     ...(options.requiresApproval === undefined ? {} : { requiresApproval: options.requiresApproval }),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    ...(options.maxResultChars === undefined ? {} : { maxResultChars: options.maxResultChars }),
   };
   return def;
 }

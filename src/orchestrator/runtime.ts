@@ -422,7 +422,7 @@ async function drive(setup: Drive): Promise<RunResult> {
 
     const durationMs = clock.now() - startedCall;
     if (last.ok) {
-      return { call, ok: true, content: renderToolValue(last.value), durationMs, attempts };
+      return { call, ok: true, content: capResult(renderToolValue(last.value), def?.maxResultChars), durationMs, attempts };
     }
     return {
       call,
@@ -460,4 +460,17 @@ async function drive(setup: Drive): Promise<RunResult> {
 
 function renderToolValue(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/**
+ * Cut `content` to `max` characters, note included, so that a capped result
+ * is never capped again when a ledger is re-executed.
+ */
+export function capResult(content: string, max: number | undefined): string {
+  if (max === undefined || content.length <= max) return content;
+  const note = `\n[truncated: ${content.length} characters, showing the first `;
+  const tail = "]";
+  const keep = Math.max(0, max - note.length - tail.length - String(max).length);
+  if (keep === 0) return content.slice(0, max);
+  return `${content.slice(0, keep)}${note}${keep}${tail}`;
 }
