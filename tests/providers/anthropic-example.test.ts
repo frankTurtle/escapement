@@ -39,9 +39,12 @@ describe("the Anthropic adapter example", () => {
     assert.equal(first.value.stopReason, "tool_use");
     assert.deepEqual(first.value.usage, { promptTokens: 10, completionTokens: 5 });
 
+    // A fresh adapter, as after a resume in a new process: the blocks travel
+    // on the message itself, so nothing has to be remembered between calls.
     const call = { id: "toolu_1", name: "search", args: { q: "x" } };
-    await provider.generate(
-      { messages: [user("go"), assistant("", [call]), toolResult(call, "hits")], tools: [], maxOutputTokens: 500 },
+    const turn = JSON.parse(JSON.stringify(first.value.message));
+    await anthropicProvider({ client }).generate(
+      { messages: [user("go"), turn, toolResult(call, "hits")], tools: [], maxOutputTokens: 500 },
       ctx,
     );
     const second = requests[1] as { messages: { role: string; content: unknown }[]; max_tokens: number };
@@ -50,6 +53,23 @@ describe("the Anthropic adapter example", () => {
     assert.deepEqual(second.messages[2], {
       role: "user",
       content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "hits", is_error: false }],
+    });
+  });
+
+  test("an assistant turn without provider data is rebuilt from text and calls", async () => {
+    const { client, requests } = fakeClient([{ content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", usage }]);
+    const call = { id: "toolu_1", name: "search", args: { q: "x" } };
+    await anthropicProvider({ client }).generate(
+      { messages: [user("go"), assistant("looking", [call]), toolResult(call, "hits")], tools: [] },
+      ctx,
+    );
+    const sent = requests[0] as { messages: { role: string; content: unknown }[] };
+    assert.deepEqual(sent.messages[1], {
+      role: "assistant",
+      content: [
+        { type: "text", text: "looking" },
+        { type: "tool_use", id: "toolu_1", name: "search", input: { q: "x" } },
+      ],
     });
   });
 

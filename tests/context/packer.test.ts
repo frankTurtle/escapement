@@ -182,6 +182,26 @@ describe("overflow policies", () => {
     assert.deepEqual(dropped.value.messages, [], "never the call without its result, or the reverse");
   });
 
+  test("provider data is free, kept on a whole turn, and dropped from a shortened one", () => {
+    const blob = { blocks: ["z".repeat(500)] };
+    const turn = (id: string, content: string) => ({
+      id,
+      message: { role: "assistant", content, providerData: blob } as const,
+    });
+    const whole = pack([{ id: "s", priority: 0, items: [turn("t", "hi")] }], budget(10), chars);
+    assert.ok(whole.ok);
+    assert.equal(whole.value.tokens, 2, "the opaque blob costs nothing");
+    assert.deepEqual(whole.value.messages[0], { role: "assistant", content: "hi", providerData: blob });
+
+    const cut = pack(
+      [{ id: "s", priority: 0, overflow: Overflow.Truncate, items: [turn("t", "x".repeat(80))] }],
+      budget(20),
+      chars,
+    );
+    assert.ok(cut.ok);
+    assert.ok(cut.value.messages[0]?.role === "assistant" && !("providerData" in cut.value.messages[0]));
+  });
+
   test("an elision note in messages mode is a user message, not a mid-window system one", () => {
     const sections: Section[] = [
       { id: "s", priority: 0, items: filler("s", 20, 5), render: { mode: "messages" }, elisionNote: (n) => `(${n} omitted)` },

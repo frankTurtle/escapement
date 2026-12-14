@@ -1,5 +1,5 @@
-import type { JsonObject } from "../core/json.ts";
-import { assistant, type ToolCall } from "../core/messages.ts";
+import type { JsonObject, JsonValue } from "../core/json.ts";
+import { assistant, type AssistantMessage, type ToolCall } from "../core/messages.ts";
 import { fatal, type EscapementError } from "../core/errors.ts";
 import { ok, err } from "../core/result.ts";
 import type { ModelProvider, ModelRequest, ModelResponse, StopReason } from "./provider.ts";
@@ -22,6 +22,8 @@ export type ScriptedTurn =
       readonly callTools?: readonly ScriptedToolCall[];
       readonly usage?: { readonly promptTokens?: number; readonly completionTokens?: number };
       readonly stopReason?: StopReason;
+      /** Carried onto the message as-is (ADR-0026). */
+      readonly providerData?: JsonValue;
     }
   | { readonly failWith: EscapementError };
 
@@ -92,7 +94,7 @@ export function scriptedProvider(
       }));
 
       const response: ModelResponse = {
-        message: assistant(turn.say, toolCalls),
+        message: assistant(turn.say, toolCalls, turn.providerData),
         usage: {
           promptTokens: turn.usage?.promptTokens ?? estimateRequestTokens(request),
           completionTokens: turn.usage?.completionTokens ?? Math.ceil(turn.say.length / 4) + toolCalls.length * 24,
@@ -120,21 +122,29 @@ export function recordingProvider(inner: ModelProvider): ModelProvider & { reado
     script,
     generate: async (request, ctx) => {
       const result = await inner.generate(request, ctx);
-      if (result.ok) {
-        const { message, usage, stopReason } = result.value;
-        script.push({
-          say: message.content,
-          ...(message.toolCalls && message.toolCalls.length > 0
-            ? { callTools: message.toolCalls.map((c) => ({ id: c.id, name: c.name, args: c.args })) }
-            : {}),
-          usage: { promptTokens: usage.promptTokens, completionTokens: usage.completionTokens },
-          stopReason,
-        });
-      } else {
-        script.push({ failWith: result.error });
-      }
+      script.push(result.ok ? turnOf(result.value) : { failWith: result.error });
       return result;
     },
+  };
+}
+
+/** A model response as the scripted turn that says it again, call ids included. */
+export function turnOf({
+  message,
+  usage,
+  stopReason,
+}: {
+  readonly message: AssistantMessage;
+  readonly usage: ModelResponse["usage"];
+  readonly stopReason: StopReason;
+}): ScriptedTurn {
+  const calls = message.toolCalls ?? [];
+  return {
+    say: message.content,
+    ...(calls.length > 0 ? { callTools: calls.map((c) => ({ id: c.id, name: c.name, args: c.args })) } : {}),
+    usage: { promptTokens: usage.promptTokens, completionTokens: usage.completionTokens },
+    stopReason,
+    ...(message.providerData !== undefined ? { providerData: message.providerData } : {}),
   };
 }
 

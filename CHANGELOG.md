@@ -7,7 +7,7 @@ may change behaviour — including eval scores, which the baseline records.
 
 ## [Unreleased]
 
-Fixes for the gaps found in a review of 0.3.0. Three new ADRs (0023–0025).
+Fixes for the gaps found in a review of 0.3.0. Four new ADRs (0023–0026).
 Still zero runtime dependencies. One new eval case, which the gate reports as
 new until the next release records it.
 
@@ -54,8 +54,12 @@ new until the next release records it.
 - `Budget.maxOutputTokens`: sent to the provider and reserved in the
   prospective token check.
 - `PipelineResult.awaiting` says what a suspended pipeline waits for.
+- **`AssistantMessage.providerData`**: opaque data a provider needs to send a
+  turn back, such as thinking blocks. Recorded in the ledger, free against the
+  context budget, and carried by scripted turns.
+  ([ADR-0026](docs/adr/0026-opaque-provider-data-on-assistant-messages.md))
 - `examples/anthropic-provider.ts`, an adapter over the official Anthropic SDK
-  (a devDependency only).
+  (a devDependency only). It keeps thinking blocks in `providerData`.
 
 ### Changed
 

@@ -22,7 +22,7 @@ import { assistant } from "../src/core/messages.ts";
 import { fatal, transient, type EscapementError } from "../src/core/errors.ts";
 import { err, ok } from "../src/core/result.ts";
 import type { ModelProvider, StopReason } from "../src/providers/provider.ts";
-import { canonicalJson, type JsonObject } from "../src/core/json.ts";
+import type { JsonObject, JsonValue } from "../src/core/json.ts";
 
 export type AnthropicProviderOptions = {
   readonly client?: Anthropic;
@@ -37,15 +37,6 @@ export function anthropicProvider(options: AnthropicProviderOptions = {}): Model
   const client = options.client ?? new Anthropic({ maxRetries: 0 });
   const model = options.model ?? "claude-opus-5-5";
 
-  // Escapement's transcript holds text and tool calls, not thinking blocks.
-  // The API wants an assistant turn sent back exactly as it came, thinking
-  // included, so keep each turn's raw blocks and send those when the same
-  // turn comes round again. Keyed by content, so it survives the transcript
-  // being copied; a resumed run in a new process falls back to the plain form.
-  const raw = new Map<string, Blocks>();
-  const keyOf = (content: string, calls: readonly ToolCall[]): string =>
-    canonicalJson({ content, calls: calls.map((c) => ({ id: c.id, name: c.name, args: c.args })) });
-
   return {
     name: `anthropic(${model})`,
     generate: async (request, ctx) => {
@@ -59,7 +50,7 @@ export function anthropicProvider(options: AnthropicProviderOptions = {}): Model
             model,
             max_tokens: request.maxOutputTokens ?? options.maxTokens ?? 16_000,
             ...(system.length > 0 ? { system } : {}),
-            messages: toApiMessages(request.messages, (m) => raw.get(keyOf(m.content, m.toolCalls ?? []))),
+            messages: toApiMessages(request.messages),
             tools: request.tools.map((t) => ({
               name: t.name,
               description: t.description,
@@ -87,10 +78,12 @@ export function anthropicProvider(options: AnthropicProviderOptions = {}): Model
         const calls: ToolCall[] = response.content.flatMap((b) =>
           b.type === "tool_use" ? [{ id: b.id, name: b.name, args: b.input as JsonObject }] : [],
         );
-        raw.set(keyOf(text, calls), response.content);
 
         return ok({
-          message: assistant(text, calls),
+          // The raw blocks ride along as provider data (ADR-0026), so thinking
+          // goes back to the API exactly as it came, even after a resume in a
+          // new process: the ledger records them.
+          message: assistant(text, calls, response.content as unknown as JsonValue),
           usage: { promptTokens: response.usage.input_tokens, completionTokens: response.usage.output_tokens },
           stopReason: toStopReason(response.stop_reason, calls.length > 0),
         });
@@ -103,17 +96,14 @@ export function anthropicProvider(options: AnthropicProviderOptions = {}): Model
 
 /** Escapement messages to API messages. Consecutive tool results become one
  *  user turn, as the API expects for a parallel batch. */
-function toApiMessages(
-  messages: readonly Message[],
-  rawFor: (m: Extract<Message, { role: "assistant" }>) => Blocks | undefined,
-): Anthropic.Beta.BetaMessageParam[] {
+function toApiMessages(messages: readonly Message[]): Anthropic.Beta.BetaMessageParam[] {
   const out: Anthropic.Beta.BetaMessageParam[] = [];
   for (const m of messages) {
     if (m.role === "system") continue;
     if (m.role === "user") {
       out.push({ role: "user", content: m.content });
     } else if (m.role === "assistant") {
-      const blocks = rawFor(m);
+      const blocks = m.providerData as unknown as Blocks | undefined;
       out.push({
         role: "assistant",
         content: blocks ?? [

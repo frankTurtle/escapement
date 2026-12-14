@@ -293,6 +293,19 @@ describe("the ledger is the artifact", () => {
     assert.equal(result.state.phase, ledger.finalPhase);
   });
 
+  test("provider data is recorded and sent back on the next request (ADR-0026)", async () => {
+    const blob = [{ type: "thinking", signature: "s" }];
+    const provider = scriptedProvider([
+      { say: "looking", callTools: [{ name: "search", args: { q: "a" } }], providerData: blob },
+      { say: "the answer" },
+    ]);
+    const { ledger } = await run({ goal: "g", provider, tools: createRegistry([search]), deps: deps() });
+    const sent = provider.requests[1]?.messages.find((m) => m.role === "assistant");
+    assert.deepEqual(sent?.role === "assistant" && sent.providerData, blob);
+    const recorded = parseLedger(serializeLedger(ledger)).entries.find((e) => e.event.type === "model.succeeded");
+    assert.deepEqual(recorded?.event.type === "model.succeeded" && recorded.event.message.providerData, blob);
+  });
+
   test("replay reports exactly where a tampered ledger diverges", async () => {
     const { ledger } = await go([{ say: "answer" }]);
     const entries = ledger.entries.map((e, i) => (i === 2 ? { ...e, to: Phase.Tools } : e));
