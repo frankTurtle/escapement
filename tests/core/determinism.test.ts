@@ -151,3 +151,13 @@ describe("system clock", () => {
     assert.ok(Date.now() - started < 1_000);
   });
 });
+
+describe("secureDigest", () => {
+  test("is SHA-256 of the canonical form, so key order does not matter", async () => {
+    const { secureDigest } = await import("../../src/core/json.ts");
+    const a = secureDigest({ b: 1, a: [1, 2] });
+    assert.equal(a, secureDigest({ a: [1, 2], b: 1 }));
+    assert.match(a, /^[0-9a-f]{64}$/);
+    assert.notEqual(a, secureDigest({ a: [1, 2], b: 2 }));
+  });
+});

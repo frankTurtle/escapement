@@ -1,4 +1,4 @@
-import { digest, type JsonValue } from "../core/json.ts";
+import { secureDigest, type JsonValue } from "../core/json.ts";
 import { budgetExceeded, invariant, type EscapementError } from "../core/errors.ts";
 import { replay, type RunLedger } from "./ledger.ts";
 import type { Outcome } from "./state.ts";
@@ -14,7 +14,8 @@ export type Handoff = {
   readonly parentRunId: string | null;
   readonly outcome: Outcome;
   readonly ledger: RunLedger;
-  /** `digest()` of the ledger, so a stored handoff can be checked against it. */
+  /** SHA-256 of the canonical ledger (`secureDigest`), so a stored handoff
+   *  can be checked against it. */
   readonly ledgerDigest: string;
 };
 
@@ -54,7 +55,7 @@ export type PipelineResult = {
   readonly handoffs: readonly Handoff[];
 };
 
-const digestOf = (ledger: RunLedger): string => digest(ledger as unknown as JsonValue);
+const digestOf = (ledger: RunLedger): string => secureDigest(ledger as unknown as JsonValue);
 
 /** A handoff for `result`, in the slot `previous` held. Use it after a resume. */
 export function handoffOf(previous: Handoff, result: RunResult): Handoff {
@@ -147,7 +148,10 @@ export type PipelineProblem = { readonly seq: number; readonly problem: string }
  * Check every link in a pipeline (ADR-0020). Empty means sound.
  *
  * Use it on a pipeline read back from storage: it catches an edited ledger, a
- * handoff moved out of order, and a ledger swapped for another run's.
+ * handoff moved out of order, and a ledger swapped for another run's. The
+ * digest is SHA-256, so an edit cannot be hidden by forging a collision; it
+ * is not a signature, so whoever can rewrite the digest can still rewrite
+ * the handoff.
  */
 export function verifyPipeline(result: PipelineResult): readonly PipelineProblem[] {
   const problems: PipelineProblem[] = [];

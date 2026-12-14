@@ -192,7 +192,7 @@ stage, in the order a routing function picks, and links each run to the one
 before with `parentRunId` in its ledger. A stage builds its run from the earlier
 handoffs; `next` returns the next stage or `null`, and can loop back for rework
 up to `maxHandoffs`. A run that fails, halts or suspends stops the pipeline with
-that status. `verifyPipeline(result)` checks every link and digest
+that status. `verifyPipeline(result)` checks every link and SHA-256 ledger digest
 ([ADR-0020](docs/adr/0020-pipelines-of-runs.md)).
 
 ```ts

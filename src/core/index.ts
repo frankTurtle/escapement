@@ -1,5 +1,5 @@
 export type { JsonValue, JsonObject } from "./json.ts";
-export { isJsonValue, canonicalJson, digest } from "./json.ts";
+export { isJsonValue, canonicalJson, digest, secureDigest } from "./json.ts";
 
 export type { Result, Ok, Err } from "./result.ts";
 export { ok, err, isOk, isErr, expect, mapOk } from "./result.ts";
