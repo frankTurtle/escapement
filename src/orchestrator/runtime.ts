@@ -10,7 +10,7 @@ import type { RunEvent } from "./events.ts";
 import type { Effect } from "./effects.ts";
 import { effectKinds } from "./effects.ts";
 import { reduce } from "./reducer.ts";
-import { createRecorder, replay, LEDGER_VERSION, type LedgerEntry, type RunLedger } from "./ledger.ts";
+import { createRecorder, idCounts, replay, LEDGER_VERSION, type LedgerEntry, type RunLedger } from "./ledger.ts";
 import {
   DEFAULT_CONFIG,
   initialState,
@@ -152,7 +152,9 @@ export async function resume(ledger: RunLedger, options: ResumeOptions): Promise
     registry: options.tools ?? createRegistry([]),
     clock,
     rng: options.deps?.rng ?? seededRng(ledger.seed),
-    ids: options.deps?.ids ?? sequentialIds(),
+    // Numbering carries on from the ledger: a second `step-0001` would collide
+    // with the first in anything keyed on step ids, call ids included.
+    ids: options.deps?.ids ?? sequentialIds(idCounts(ledger)),
     config: ledger.config,
     runId: ledger.runId,
     seed: ledger.seed,

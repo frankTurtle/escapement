@@ -15,8 +15,12 @@ export type IdFactory = {
   count(prefix: string): number;
 };
 
-export function sequentialIds(): IdFactory {
-  const counters = new Map<string, number>();
+/**
+ * `start` carries counters on from an earlier factory, so a run resumed from
+ * its ledger (ADR-0019) never hands out an id the first half already used.
+ */
+export function sequentialIds(start: Readonly<Record<string, number>> = {}): IdFactory {
+  const counters = new Map<string, number>(Object.entries(start));
   return {
     next: (prefix) => {
       invariant(prefix.length > 0, "id prefix must be non-empty");

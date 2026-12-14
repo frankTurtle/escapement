@@ -46,6 +46,7 @@ export {
   toolCalls,
   contextReports,
   elapsedMs,
+  idCounts,
   trajectoryFingerprint,
   serializeLedger,
   parseLedger,

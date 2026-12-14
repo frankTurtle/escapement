@@ -186,6 +186,22 @@ export function contextReports(ledger: RunLedger): readonly JsonValue[] {
   return reports;
 }
 
+/**
+ * How many ids of each prefix the runtime handed out while recording `ledger`:
+ * one `step` per model call and one `tool` per tool call (retries share the
+ * call's id). Pass it to `sequentialIds` to carry numbering on after a resume,
+ * so step ids, and the call ids a provider derives from them, stay unique.
+ */
+export function idCounts(ledger: RunLedger): Readonly<Record<string, number>> {
+  let step = 0;
+  let tool = 0;
+  for (const { event } of ledger.entries) {
+    if (event.type === "model.succeeded" || event.type === "model.failed") step += 1;
+    if (event.type === "tools.completed") tool += event.results.length;
+  }
+  return { step, tool };
+}
+
 export const elapsedMs = (ledger: RunLedger): number => ledger.finishedAt - ledger.startedAt;
 
 /**

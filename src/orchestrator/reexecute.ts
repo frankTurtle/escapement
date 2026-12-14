@@ -9,7 +9,7 @@ import type { ScriptedTurn } from "../providers/scripted.ts";
 import { createRegistry, type ToolDefinition } from "../tools/registry.ts";
 import type { ContextAssembler, Finalizer } from "./assembler.ts";
 import type { RunEvent } from "./events.ts";
-import type { RunLedger } from "./ledger.ts";
+import { idCounts, type RunLedger } from "./ledger.ts";
 import type { AssembledContext } from "./state.ts";
 import { resume, run, type RunResult } from "./runtime.ts";
 
@@ -256,7 +256,7 @@ export async function reexecute(ledger: RunLedger, options: ReexecuteOptions = {
     result = await resume(result.ledger, {
       ...shared,
       decision: { approved, by, ...(note !== undefined ? { note } : {}) },
-      deps: { clock: manualClock(entry.at), rng: seededRng(ledger.seed), ids: sequentialIds() },
+      deps: { clock: manualClock(entry.at), rng: seededRng(ledger.seed), ids: sequentialIds(idCounts(result.ledger)) },
     });
   }
 

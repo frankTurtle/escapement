@@ -5,7 +5,8 @@ import { EventType, Phase, isAtRest, isTerminal, isLegalTransition } from "../..
 import { DEFAULT_CONFIG, initialState, type RunConfig, type RunState } from "../../src/orchestrator/state.ts";
 import type { RunEvent } from "../../src/orchestrator/events.ts";
 import { run, resume } from "../../src/orchestrator/runtime.ts";
-import { parseLedger, replay, serializeLedger, toolSequence, phaseTrace } from "../../src/orchestrator/ledger.ts";
+import { idCounts, parseLedger, replay, serializeLedger, toolSequence, phaseTrace } from "../../src/orchestrator/ledger.ts";
+import { sequentialIds } from "../../src/core/ids.ts";
 import { reexecute } from "../../src/orchestrator/reexecute.ts";
 import { scriptedProvider, type ScriptedTurn } from "../../src/providers/scripted.ts";
 import { createRegistry, tool } from "../../src/tools/registry.ts";
@@ -241,5 +242,43 @@ describe("evals", () => {
     const fromLedger = caseFromLedger(done.ledger, graders, { tools: [def] });
     assert.deepEqual(fromLedger.approvals, [{ approved: true, by: "ana" }]);
     assert.equal((await runCase(fromLedger)).passed, true);
+  });
+});
+
+describe("ids after a resume", () => {
+  test("step and tool ids carry on from the ledger instead of starting again", async () => {
+    const { def } = commitTool();
+    const stepIds: string[] = [];
+    const toolIds: string[] = [];
+    const watched = (turns: readonly ScriptedTurn[]) => {
+      const inner = scriptedProvider(turns);
+      return {
+        name: inner.name,
+        generate: (req: Parameters<typeof inner.generate>[0], ctx: Parameters<typeof inner.generate>[1]) => {
+          stepIds.push(ctx.stepId);
+          return inner.generate(req, ctx);
+        },
+      };
+    };
+    const spy = { ...def, handler: (args: Parameters<typeof def.handler>[0], ctx: Parameters<typeof def.handler>[1]) => {
+      toolIds.push(ctx.stepId);
+      return def.handler(args, ctx);
+    } };
+    const first = await run({ goal: "fix it", provider: watched(SCRIPT), tools: createRegistry([spy]), deps: { clock: manualClock(0) } });
+    assert.deepEqual(idCounts(first.ledger), { step: 1, tool: 0 });
+    await resume(first.ledger, {
+      decision: { approved: true, by: "ana" },
+      provider: watched(SCRIPT.slice(1)),
+      tools: createRegistry([spy]),
+    });
+    assert.deepEqual(stepIds, ["step-0001", "step-0002"]);
+    assert.deepEqual(toolIds, ["tool-0001"]);
+    assert.equal(new Set(stepIds).size, stepIds.length);
+  });
+
+  test("sequentialIds can start from earlier counters", () => {
+    const ids = sequentialIds({ step: 3 });
+    assert.equal(ids.next("step"), "step-0004");
+    assert.equal(ids.next("tool"), "tool-0001");
   });
 });
