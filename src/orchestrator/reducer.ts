@@ -241,7 +241,24 @@ function routeDecision(
       ),
     };
   }
-  if (toolCalls && toolCalls.length > 0) return { type: EventType.RouteTools, at, calls: toolCalls };
+  if (toolCalls && toolCalls.length > 0) {
+    // Results are matched to calls by id, so two calls sharing one would make
+    // the observations ambiguous, and provider APIs reject the transcript.
+    const ids = toolCalls.map((c) => c.id);
+    const repeated = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))];
+    if (repeated.length > 0) {
+      return {
+        type: EventType.RouteRepair,
+        at,
+        error: correctable(
+          "model.duplicate_call_ids",
+          `Several tool calls share the id(s) ${repeated.map((id) => `"${id}"`).join(", ")}. Give every call in a reply its own id.`,
+          { ids: repeated },
+        ),
+      };
+    }
+    return { type: EventType.RouteTools, at, calls: toolCalls };
+  }
   if (content.trim().length === 0) {
     // Empty, no tool calls: the model said nothing at all. Common enough with
     // aggressive stop sequences that it deserves a named path rather than

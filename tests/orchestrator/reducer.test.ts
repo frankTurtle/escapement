@@ -366,3 +366,18 @@ describe("retryAfterMs", () => {
     assert.deepEqual(waitFor(10_000_000), { kind: "wait", ms: config.retry.maxDelayMs });
   });
 });
+
+describe("duplicate tool-call ids", () => {
+  test("a reply whose calls share an id is repaired before any tool runs", () => {
+    const a = { id: "same", name: "search", args: { q: "a" } };
+    const b = { id: "same", name: "search", args: { q: "b" } };
+    const { state, trace } = drive([
+      started,
+      assembled,
+      { type: EventType.ModelSucceeded, at: 2, message: assistant("", [a, b]), usage, stopReason: "tool_use" },
+    ]);
+    assert.ok(!trace.includes("route->tools"));
+    assert.equal(state.usage.correctiveTurns, 1);
+    assert.match(state.transcript[state.transcript.length - 1]?.content ?? "", /share the id\(s\) "same"/);
+  });
+});
