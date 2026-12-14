@@ -36,6 +36,13 @@ export type ToolDefinition = {
    * orchestrator, like `readOnly`.
    */
   readonly requiresApproval?: boolean;
+  /**
+   * Longest one attempt may take, in ms. On expiry the handler's signal is
+   * aborted and the attempt fails `transient` with `tool.timeout` (ADR-0024).
+   * Measured on the run's clock. Absent means no per-call limit; the run's
+   * wall-clock budget still applies.
+   */
+  readonly timeoutMs?: number;
 };
 
 export type ToolRegistry = {
@@ -126,7 +133,7 @@ export function tool<const S extends ObjectSchema>(
   description: string,
   schema: S,
   handler: (args: InferArgs<S>, ctx: ToolContext) => JsonValue | Promise<JsonValue>,
-  options: { readonly readOnly?: boolean; readonly requiresApproval?: boolean } = {},
+  options: { readonly readOnly?: boolean; readonly requiresApproval?: boolean; readonly timeoutMs?: number } = {},
 ): ToolDefinition {
   const def: ToolDefinition = {
     name,
@@ -137,6 +144,7 @@ export function tool<const S extends ObjectSchema>(
     handler: async (args, ctx) => ok(await handler(args as InferArgs<S>, ctx)),
     ...(options.readOnly === undefined ? {} : { readOnly: options.readOnly }),
     ...(options.requiresApproval === undefined ? {} : { requiresApproval: options.requiresApproval }),
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
   };
   return def;
 }

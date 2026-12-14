@@ -14,6 +14,7 @@ import {
 import { scriptedProvider, type ScriptedTurn } from "../../src/providers/scripted.ts";
 import { createRegistry, tool } from "../../src/tools/registry.ts";
 import type { ObjectSchema } from "../../src/tools/schema.ts";
+import type { ModelProvider } from "../../src/providers/provider.ts";
 import { manualClock } from "../../src/core/clock.ts";
 import { seededRng } from "../../src/core/rng.ts";
 import { sequentialIds } from "../../src/core/ids.ts";
@@ -362,5 +363,114 @@ describe("fatal classification is respected end to end", () => {
     assert.equal(outcome.status, "failed");
     assert.equal(ledger.usage.retries, 0);
     assert.ok(!phasePath(ledger).includes(Phase.Backoff));
+  });
+});
+
+describe("effects are interrupted, not awaited forever (ADR-0024)", () => {
+  const hung: ModelProvider = { name: "hung", generate: () => new Promise(() => {}) };
+
+  test("a provider that never answers halts on the wall-clock budget", async () => {
+    let seen: AbortSignal | undefined;
+    const provider: ModelProvider = {
+      name: "hung",
+      generate: (_req, ctx) => {
+        seen = ctx.signal;
+        return new Promise(() => {});
+      },
+    };
+    const started = Date.now();
+    const { outcome } = await run({ goal: "g", provider, config: { budget: { maxWallClockMs: 50 } } });
+    assert.equal(outcome.status, "halted");
+    assert.equal(outcome.status === "halted" ? outcome.error.code : "", "budget.wall_clock");
+    assert.ok(Date.now() - started < 2_000, "the run did not wait for the provider");
+    assert.equal(seen?.aborted, true, "the provider's signal was aborted");
+  });
+
+  test("on a manual clock the deadline fires as virtual time passes", async () => {
+    const clock = manualClock(0);
+    const provider: ModelProvider = {
+      name: "slow",
+      generate: async () => {
+        await clock.sleep(60_000);
+        return new Promise(() => {});
+      },
+    };
+    const { outcome, ledger } = await run({
+      goal: "g",
+      provider,
+      deps: { clock, rng: seededRng("t"), ids: sequentialIds() },
+      config: { budget: { maxWallClockMs: 30_000 } },
+    });
+    assert.equal(outcome.status === "halted" ? outcome.error.code : "", "budget.wall_clock");
+    const halt = ledger.entries.find((e) => e.event.type === "budget.exceeded");
+    assert.equal(halt?.at, 30_000, "halted at the deadline, not after the sleep");
+  });
+
+  test("aborting mid-call cancels at once", async () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 20);
+    const started = Date.now();
+    const { outcome } = await run({ goal: "g", provider: hung, signal: controller.signal });
+    assert.equal(outcome.status === "failed" ? outcome.error.code : "", "run.cancelled");
+    assert.ok(Date.now() - started < 2_000);
+  });
+
+  test("aborting during backoff does not sleep the backoff out", async () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 20);
+    const started = Date.now();
+    const { outcome } = await run({
+      goal: "g",
+      provider: scriptedProvider([{ failWith: transient("http.503", "busy") }], { onExhausted: "repeat-last" }),
+      signal: controller.signal,
+      config: { retry: { baseDelayMs: 10_000, maxDelayMs: 10_000, jitter: 0 } },
+    });
+    assert.equal(outcome.status === "failed" ? outcome.error.code : "", "run.cancelled");
+    assert.ok(Date.now() - started < 2_000, "the 10s backoff was cut short");
+  });
+
+  test("a tool over its timeoutMs fails transient and a readOnly one is retried", async () => {
+    const clock = manualClock(0);
+    let calls = 0;
+    const slow = tool(
+      "slow",
+      "Slow.",
+      querySchema,
+      async (_args, ctx) => {
+        calls += 1;
+        if (calls === 1) {
+          await clock.sleep(5_000);
+          assert.equal(ctx.signal?.aborted, true);
+        }
+        return "fast enough";
+      },
+      { readOnly: true, timeoutMs: 1_000 },
+    );
+    const { ledger } = await run({
+      goal: "g",
+      provider: scriptedProvider([{ say: "", callTools: [{ name: "slow", args: { q: "x" } }] }, { say: "done" }]),
+      tools: createRegistry([slow]),
+      deps: { clock, rng: seededRng("t"), ids: sequentialIds() },
+    });
+    const [record] = toolCalls(ledger);
+    assert.equal(record?.ok, true);
+    assert.equal(record?.content, "fast enough");
+    assert.equal(ledger.usage.retries, 1);
+  });
+
+  test("a write tool that times out goes back to the model, not retried", async () => {
+    const clock = manualClock(0);
+    const stuck = tool("stuck", "Stuck.", querySchema, () => new Promise<string>(() => {}), { timeoutMs: 1_000 });
+    const provider = scriptedProvider([{ say: "", callTools: [{ name: "stuck", args: { q: "x" } }] }, { say: "gave up" }]);
+    const timed = (async () => {
+      const pending = run({ goal: "g", provider, tools: createRegistry([stuck]), deps: { clock, rng: seededRng("t"), ids: sequentialIds() } });
+      await new Promise((r) => setTimeout(r, 5));
+      clock.advance(1_000);
+      return pending;
+    })();
+    const { outcome, ledger } = await timed;
+    assert.equal(outcome.status, "completed");
+    assert.equal(toolCalls(ledger)[0]?.errorCode, "tool.timeout");
+    assert.equal(ledger.usage.retries, 0);
   });
 });

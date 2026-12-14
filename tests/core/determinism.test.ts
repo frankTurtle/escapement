@@ -2,7 +2,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { seededRng } from "../../src/core/rng.ts";
 import { sequentialIds } from "../../src/core/ids.ts";
-import { manualClock } from "../../src/core/clock.ts";
+import { manualClock, systemClock } from "../../src/core/clock.ts";
 import { canonicalJson, digest, isJsonValue } from "../../src/core/json.ts";
 
 describe("seeded rng", () => {
@@ -83,6 +83,20 @@ describe("manual clock", () => {
     assert.ok(Date.now() - wall < 1000, "must not actually wait");
   });
 
+  test("timers fire in due order as time passes them, at their due time", async () => {
+    const clock = manualClock(0);
+    const fired: string[] = [];
+    clock.setTimer?.(300, () => fired.push(`b@${clock.now()}`));
+    clock.setTimer?.(100, () => fired.push(`a@${clock.now()}`));
+    const cancel = clock.setTimer?.(200, () => fired.push("cancelled"));
+    cancel?.();
+    await clock.sleep(250);
+    assert.deepEqual(fired, ["a@100"]);
+    clock.advance(100);
+    assert.deepEqual(fired, ["a@100", "b@300"]);
+    assert.equal(clock.now(), 350);
+  });
+
   test("negative sleeps do not rewind time", async () => {
     const clock = manualClock(500);
     await clock.sleep(-100);
@@ -117,5 +131,23 @@ describe("canonical json", () => {
     assert.ok(!isJsonValue(() => 1));
     assert.ok(!isJsonValue(new Map()));
     assert.ok(!isJsonValue({ nested: { bad: undefined } }));
+  });
+});
+
+describe("system clock", () => {
+  test("an unbounded timer never fires, rather than firing at once", async () => {
+    let fired = false;
+    const cancel = systemClock.setTimer?.(Number.POSITIVE_INFINITY, () => (fired = true));
+    await new Promise((r) => setTimeout(r, 10));
+    cancel?.();
+    assert.equal(fired, false);
+  });
+
+  test("sleep ends early when its signal aborts", async () => {
+    const controller = new AbortController();
+    const started = Date.now();
+    setTimeout(() => controller.abort(), 10);
+    await systemClock.sleep(10_000, controller.signal);
+    assert.ok(Date.now() - started < 1_000);
   });
 });
