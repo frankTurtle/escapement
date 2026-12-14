@@ -5,11 +5,11 @@ Notable changes to Escapement. The format follows
 [semver](https://semver.org/). While the major version is `0`, minor releases
 may change behaviour — including eval scores, which the baseline records.
 
-## [Unreleased]
+## [0.4.0] — 2026-12-14
 
 Fixes for the gaps found in a review of 0.3.0. Five new ADRs (0023–0027).
-Still zero runtime dependencies. One new eval case, which the gate reports as
-new until the next release records it.
+Still zero runtime dependencies. One new eval case, recorded in the baseline;
+the gate scores all 17 cases 1.000. 297 tests pass.
 
 ### Fixed
 
@@ -161,6 +161,7 @@ parse and replay as before.
 - Approval is all-or-nothing per model turn, and only tool calls can suspend a
   run. Pipelines run their stages one after another, with no fan-out.
 
+[0.4.0]: https://github.com/frankTurtle/escapement/releases/tag/v0.4.0
 [0.3.0]: https://github.com/frankTurtle/escapement/releases/tag/v0.3.0
 
 ## [0.2.0] — 2026-08-31
