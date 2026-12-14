@@ -116,6 +116,8 @@ describe("pipeline", () => {
     };
     const paused = await pipeline(options);
     assert.equal(paused.status, "suspended");
+    assert.equal(paused.awaiting?.kind, "approval");
+    assert.deepEqual(paused.awaiting?.calls.map((c) => c.name), ["commit"]);
 
     const last = paused.handoffs.at(-1);
     assert.ok(last);

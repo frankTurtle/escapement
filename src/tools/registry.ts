@@ -1,7 +1,8 @@
 import type { JsonObject, JsonValue } from "../core/json.ts";
 import type { Clock } from "../core/clock.ts";
 import type { ToolCall } from "../core/messages.ts";
-import { correctable, toEscapementError, invariant, type EscapementError } from "../core/errors.ts";
+import { correctable, fatal, toEscapementError, invariant, type EscapementError } from "../core/errors.ts";
+import { isJsonValue } from "../core/json.ts";
 import { ok, err, type Result } from "../core/result.ts";
 import { renderSchema, validateArgs, type InferArgs, type ObjectSchema } from "./schema.ts";
 
@@ -35,6 +36,20 @@ export type ToolDefinition = {
    * orchestrator, like `readOnly`.
    */
   readonly requiresApproval?: boolean;
+  /**
+   * Longest one attempt may take, in ms. On expiry the handler's signal is
+   * aborted and the attempt fails `transient` with `tool.timeout` (ADR-0024).
+   * Measured on the run's clock. Absent means no per-call limit; the run's
+   * wall-clock budget still applies.
+   */
+  readonly timeoutMs?: number;
+  /**
+   * Longest result, in characters, that goes into the transcript and the
+   * ledger. A longer one is cut, with a note saying how much was dropped,
+   * and the note counts toward the limit. Applied by `invoke`. Absent means
+   * no limit.
+   */
+  readonly maxResultChars?: number;
 };
 
 export type ToolRegistry = {
@@ -83,7 +98,26 @@ export function createRegistry(tools: readonly ToolDefinition[]): ToolRegistry {
       if (!validated.ok) return validated;
 
       try {
-        return await tool.handler(validated.value, ctx);
+        const outcome = await tool.handler(validated.value, ctx);
+        // The result goes into the transcript and the ledger, both JSON. A
+        // value that is not JSON (`undefined`, a Date, a class instance) is a
+        // handler bug; catch it here, named, instead of downstream.
+        if (outcome.ok && !isJsonValue(outcome.value)) {
+          return err(
+            fatal(
+              "tool.invalid_result",
+              `Tool "${tool.name}" returned a value that is not JSON (${describe(outcome.value)}).`,
+              { tool: tool.name },
+            ),
+          );
+        }
+        // The cap lives here, not in the runtime, so a caller of invoke() sees
+        // the same result the transcript and the ledger will.
+        // Returned rendered, so the runtime does not serialise it again.
+        if (outcome.ok && tool.maxResultChars !== undefined) {
+          return ok(capResult(renderToolValue(outcome.value), tool.maxResultChars));
+        }
+        return outcome;
       } catch (thrown) {
         // A handler that throws is a handler with a bug. We classify it as fatal
         // rather than guessing, because a thrown exception carries no evidence
@@ -93,6 +127,32 @@ export function createRegistry(tools: readonly ToolDefinition[]): ToolRegistry {
     },
   };
 }
+
+/** A tool result as the model reads it: strings as they are, anything else as JSON. */
+export function renderToolValue(value: JsonValue): string {
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/**
+ * Cut `content` to `max` characters, note included, so that a capped result
+ * is never capped again when a ledger is re-executed.
+ */
+export function capResult(content: string, max: number): string {
+  if (content.length <= max) return content;
+  const note = `\n[truncated: ${content.length} characters, showing the first `;
+  const tail = "]";
+  const keep = Math.max(0, max - note.length - tail.length - String(max).length);
+  if (keep === 0) return content.slice(0, max);
+  return `${content.slice(0, keep)}${note}${keep}${tail}`;
+}
+
+function describe(value: unknown): string {
+  if (value === null || typeof value !== "object") return typeof value;
+  return (value as object).constructor?.name ?? "object";
+}
+
+/** The optional flags of a `ToolDefinition`, as `tool()` takes them. */
+export type ToolOptions = Pick<ToolDefinition, "readOnly" | "requiresApproval" | "timeoutMs" | "maxResultChars">;
 
 /**
  * Convenience for the common case: a handler that cannot fail.
@@ -107,7 +167,7 @@ export function tool<const S extends ObjectSchema>(
   description: string,
   schema: S,
   handler: (args: InferArgs<S>, ctx: ToolContext) => JsonValue | Promise<JsonValue>,
-  options: { readonly readOnly?: boolean; readonly requiresApproval?: boolean } = {},
+  options: ToolOptions = {},
 ): ToolDefinition {
   const def: ToolDefinition = {
     name,
@@ -116,8 +176,8 @@ export function tool<const S extends ObjectSchema>(
     // The registry validated `args` against `schema` before calling us, so this
     // is the one place the cast is sound.
     handler: async (args, ctx) => ok(await handler(args as InferArgs<S>, ctx)),
-    ...(options.readOnly === undefined ? {} : { readOnly: options.readOnly }),
-    ...(options.requiresApproval === undefined ? {} : { requiresApproval: options.requiresApproval }),
+    // Only the options that were given, so a definition carries no `undefined` keys.
+    ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)),
   };
   return def;
 }

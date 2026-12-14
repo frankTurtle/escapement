@@ -295,3 +295,38 @@ describe("message shapes survive packing", () => {
     assert.equal(toolMessage.role === "tool" ? toolMessage.isError : false, true);
   });
 });
+
+describe("history keeps tool calls with their results", () => {
+  const big = { id: "c1", name: "search", args: { q: "a" } };
+  const latest = { id: "c2", name: "search", args: { q: "b" } };
+  const transcript = [
+    user("goal"),
+    assistant("", [big]),
+    toolResult(big, "x ".repeat(2000)),
+    assistant("", [latest]),
+    toolResult(latest, "LATEST RESULT"),
+  ];
+
+  test("a large older result does not push out the newest turn", async () => {
+    const assemble = createAssembler({ budget: { total: 400, reserveForOutput: 50 }, systemPrompt: "sys" });
+    const ctx = await assemble(request({ goal: "goal", step: 2, transcript }));
+    const last = ctx.messages[ctx.messages.length - 1];
+    assert.equal(last?.content, "LATEST RESULT");
+  });
+
+  test("no tool message appears without the assistant call before it", async () => {
+    for (const total of [120, 200, 400, 800]) {
+      const assemble = createAssembler({ budget: { total, reserveForOutput: 20 }, systemPrompt: "sys" });
+      const ctx = await assemble(request({ goal: "goal", step: 2, transcript }));
+      const called = new Set<string>();
+      for (const m of ctx.messages) {
+        if (m.role === "assistant") for (const c of m.toolCalls ?? []) called.add(c.id);
+        if (m.role === "tool") assert.ok(called.has(m.callId), `orphan result ${m.callId} at total=${total}`);
+        if (m.role === "assistant" && (m.toolCalls?.length ?? 0) > 0) {
+          const next = ctx.messages[ctx.messages.indexOf(m) + 1];
+          assert.equal(next?.role, "tool", `call without its result at total=${total}`);
+        }
+      }
+    }
+  });
+});

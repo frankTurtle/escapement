@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 /**
  * The value type that crosses every boundary in Escapement: tool arguments,
  * tool results, ledger entries, eval fixtures.
@@ -62,4 +64,15 @@ export function digest(value: JsonValue): string {
     hash = Math.imul(hash, 0x01000193) >>> 0;
   }
   return hash.toString(16).padStart(8, "0");
+}
+
+/**
+ * SHA-256 over the canonical form, as hex.
+ *
+ * For checking that a stored record was not altered, where `digest()` is not
+ * enough: a 32-bit FNV hash catches accidents but can be forged in seconds.
+ * `node:crypto` is part of Node, so this adds no dependency (ADR-0003).
+ */
+export function secureDigest(value: JsonValue): string {
+  return createHash("sha256").update(canonicalJson(value)).digest("hex");
 }

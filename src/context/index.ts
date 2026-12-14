@@ -8,7 +8,7 @@ export type { MemoryRecord, MemoryStore, RecallQuery } from "./memory.ts";
 export { MemoryKind, inMemoryStore, memoryRecord } from "./memory.ts";
 
 export type { ContextItem, Section, SectionRender, OverflowPolicy } from "./sections.ts";
-export { Overflow, textItem, messageItem, itemText } from "./sections.ts";
+export { Overflow, textItem, messageItem, itemText, itemMessages, messagesText, conversationItems } from "./sections.ts";
 
 export type { PackBudget, PackReport, SectionReport, PackedContext } from "./packer.ts";
 export { pack, reportToJson } from "./packer.ts";

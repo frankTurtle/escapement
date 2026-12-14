@@ -80,6 +80,10 @@ export type ReplayResult = {
   readonly ok: boolean;
   readonly state: RunState;
   readonly divergence: Divergence | null;
+  /** Header fields the replayed state disagrees with, though every phase
+   *  matched: a reducer that changed what it counts or concludes, or a ledger
+   *  edited after the fact. */
+  readonly mismatches: readonly ("usage" | "outcome")[];
   readonly entriesReplayed: number;
 };
 
@@ -101,6 +105,7 @@ export function replay(ledger: RunLedger, config: RunConfig = ledger.config): Re
         ok: false,
         state,
         divergence: { seq: entry.seq, event: entry.event.type, recorded: entry.to, replayed: state.phase },
+        mismatches: [],
         entriesReplayed: replayed,
       };
     }
@@ -112,13 +117,29 @@ export function replay(ledger: RunLedger, config: RunConfig = ledger.config): Re
         ok: false,
         state,
         divergence: { seq: entry.seq, event: entry.event.type, recorded: entry.to, replayed: state.phase },
+        mismatches: [],
         entriesReplayed: replayed,
       };
     }
   }
 
-  return { ok: state.phase === ledger.finalPhase, state, divergence: null, entriesReplayed: replayed };
+  // Phases alone miss a reducer that reaches the same phases with different
+  // counts or conclusions, so the header's usage and outcome must agree too.
+  const mismatches: ("usage" | "outcome")[] = [];
+  if (!sameJson(state.usage, ledger.usage)) mismatches.push("usage");
+  if (!sameJson(state.outcome, ledger.outcome)) mismatches.push("outcome");
+  return {
+    ok: state.phase === ledger.finalPhase && mismatches.length === 0,
+    state,
+    divergence: null,
+    mismatches,
+    entriesReplayed: replayed,
+  };
 }
+
+/** As a stored ledger would see it: through JSON, keys sorted. */
+const stored = (value: unknown): string => canonicalJson(JSON.parse(JSON.stringify(value ?? null)) as JsonValue);
+const sameJson = (a: unknown, b: unknown): boolean => stored(a) === stored(b);
 
 // ---------------------------------------------------------------------------
 // Projections — the shapes graders actually want
@@ -184,6 +205,22 @@ export function contextReports(ledger: RunLedger): readonly JsonValue[] {
     }
   }
   return reports;
+}
+
+/**
+ * How many ids of each prefix the runtime handed out while recording `ledger`:
+ * one `step` per model call and one `tool` per tool call (retries share the
+ * call's id). Pass it to `sequentialIds` to carry numbering on after a resume,
+ * so step ids, and the call ids a provider derives from them, stay unique.
+ */
+export function idCounts(ledger: RunLedger): Readonly<Record<string, number>> {
+  let step = 0;
+  let tool = 0;
+  for (const { event } of ledger.entries) {
+    if (event.type === "model.succeeded" || event.type === "model.failed") step += 1;
+    if (event.type === "tools.completed") tool += event.results.length;
+  }
+  return { step, tool };
 }
 
 export const elapsedMs = (ledger: RunLedger): number => ledger.finishedAt - ledger.startedAt;

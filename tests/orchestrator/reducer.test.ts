@@ -212,6 +212,16 @@ describe("budgets are enforced in the reducer", () => {
     assert.equal(state.usage.modelCalls, 0, "we must not spend the call we cannot afford");
   });
 
+  test("a declared reply ceiling is reserved in the prospective token check", () => {
+    // 100 tokens of context fits a 150 budget, but not with a 60 token reply.
+    const roomy: RunConfig = { ...config, budget: { ...config.budget, maxTotalTokens: 150 } };
+    assert.equal(drive([started, assembled], roomy).state.phase, Phase.Model);
+    const reserved: RunConfig = { ...config, budget: { ...config.budget, maxTotalTokens: 150, maxOutputTokens: 60 } };
+    const { state } = drive([started, assembled], reserved);
+    assert.equal(state.phase, Phase.Halted);
+    assert.ok(state.outcome?.status === "halted" && state.outcome.error.detail?.["reservedForReply"] === 60);
+  });
+
   test("the tool-call budget refuses a batch that would overrun it", () => {
     const tight: RunConfig = { ...config, budget: { ...config.budget, maxToolCalls: 1 } };
     const calls = [
@@ -309,5 +319,65 @@ describe("purity", () => {
       const t = reduce(state, event, config);
       assert.ok(t.effects.length === 0 || t.emit.length === 0, `${event.type} returned both`);
     }
+  });
+});
+
+describe("a reply cut off at max_tokens", () => {
+  test("a truncated answer is repaired, not finalized", () => {
+    const { state, trace } = drive([
+      started,
+      assembled,
+      { type: EventType.ModelSucceeded, at: 2, message: assistant("The answer is"), usage, stopReason: "max_tokens" },
+    ]);
+    assert.deepEqual(trace.slice(-3), ["model->route", "route->observe", "observe->assemble"]);
+    assert.equal(state.outcome, null);
+    assert.equal(state.usage.correctiveTurns, 1);
+    const last = state.transcript[state.transcript.length - 1];
+    assert.equal(last?.role, "user");
+    assert.match(last?.content ?? "", /cut off at the output token limit/);
+  });
+
+  test("tool calls in a truncated reply are not run", () => {
+    const call = { id: "c1", name: "search", args: { q: "x" } };
+    const { state, trace } = drive([
+      started,
+      assembled,
+      { type: EventType.ModelSucceeded, at: 2, message: assistant("", [call]), usage, stopReason: "max_tokens" },
+    ]);
+    assert.ok(!trace.includes("route->tools"));
+    assert.equal(state.usage.toolCalls, 0);
+    assert.deepEqual(state.pendingCalls, []);
+  });
+});
+
+describe("retryAfterMs", () => {
+  test("a transient model failure waits at least its retryAfterMs, capped at maxDelayMs", () => {
+    const failed = (retryAfterMs: number): RunEvent => ({
+      type: EventType.ModelFailed,
+      at: 2,
+      error: transient("http.429", "rate limited", { retryAfterMs }),
+    });
+    const waitFor = (retryAfterMs: number) => {
+      const { state } = drive([started, assembled]);
+      return reduce(state, failed(retryAfterMs), config).effects[0];
+    };
+    assert.deepEqual(waitFor(5_000), { kind: "wait", ms: 5_000 });
+    assert.deepEqual(waitFor(1), { kind: "wait", ms: config.retry.baseDelayMs });
+    assert.deepEqual(waitFor(10_000_000), { kind: "wait", ms: config.retry.maxDelayMs });
+  });
+});
+
+describe("duplicate tool-call ids", () => {
+  test("a reply whose calls share an id is repaired before any tool runs", () => {
+    const a = { id: "same", name: "search", args: { q: "a" } };
+    const b = { id: "same", name: "search", args: { q: "b" } };
+    const { state, trace } = drive([
+      started,
+      assembled,
+      { type: EventType.ModelSucceeded, at: 2, message: assistant("", [a, b]), usage, stopReason: "tool_use" },
+    ]);
+    assert.ok(!trace.includes("route->tools"));
+    assert.equal(state.usage.correctiveTurns, 1);
+    assert.match(state.transcript[state.transcript.length - 1]?.content ?? "", /share the id\(s\) "same"/);
   });
 });

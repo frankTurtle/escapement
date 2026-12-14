@@ -72,7 +72,7 @@ flowchart LR
 ## Quickstart
 
 ```ts
-import { run, createRegistry, tool, createAssembler, bm25Retriever } from "escapement";
+import { run, replay, createRegistry, tool, createAssembler, bm25Retriever } from "escapement";
 
 const tools = createRegistry([
   tool(
@@ -173,7 +173,9 @@ call three times and then an abort.
 The run stops in `suspended` before the call, and returns its ledger. Store it;
 when someone decides, `resume(ledger, { decision: { approved, by, note } })`
 rebuilds the state from the ledger and carries on. Approved calls run; declined
-ones go back to the model as an observation naming who declined. Time spent
+ones go back to the model as an observation naming who declined. The decision
+covers only the calls that needed approval, and `calls: { [callId]: boolean }`
+decides them one by one ([ADR-0025](docs/adr/0025-per-call-approval.md)). Time spent
 waiting does not count against the wall-clock budget
 ([ADR-0019](docs/adr/0019-suspended-phase-and-resume.md)).
 
@@ -190,7 +192,7 @@ stage, in the order a routing function picks, and links each run to the one
 before with `parentRunId` in its ledger. A stage builds its run from the earlier
 handoffs; `next` returns the next stage or `null`, and can loop back for rework
 up to `maxHandoffs`. A run that fails, halts or suspends stops the pipeline with
-that status. `verifyPipeline(result)` checks every link and digest
+that status. `verifyPipeline(result)` checks every link and SHA-256 ledger digest
 ([ADR-0020](docs/adr/0020-pipelines-of-runs.md)).
 
 ```ts
@@ -393,6 +395,9 @@ something.
   `textProvider(client)`, which asks for a JSON turn and parses it, turning a
   malformed reply into a repair turn rather than a failure
   ([ADR-0022](docs/adr/0022-json-turn-protocol-for-text-models.md)).
+  [`examples/anthropic-provider.ts`](examples/anthropic-provider.ts) is a
+  complete adapter over the official Anthropic SDK, error classification
+  included.
 
 ---
 

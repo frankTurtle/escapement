@@ -56,6 +56,7 @@ function flakyTool(): ToolDefinition {
 const LIVE: readonly ScriptedTurn[] = [
   {
     say: "looking",
+    providerData: [{ type: "thinking", thinking: "", signature: "sig-1" }],
     callTools: [
       { id: "toolu_A", name: "search", args: { q: "ledger" } },
       { id: "toolu_B", name: "search", args: { q: "replay" } },
@@ -88,6 +89,9 @@ describe("scriptFromLedger", () => {
       ["toolu_A", "toolu_B", "toolu_C"],
     );
     assert.ok("failWith" in (script[1] as ScriptedTurn));
+    assert.deepEqual((script[0] as { providerData?: unknown }).providerData, [
+      { type: "thinking", thinking: "", signature: "sig-1" },
+    ]);
   });
 });
 

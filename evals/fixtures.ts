@@ -41,6 +41,15 @@ export const lookupTool = tool(
   { readOnly: true },
 );
 
+/** Returns a dump far larger than a tight window, to put history under pressure. */
+export const dumpTool = tool(
+  "dump",
+  "Dump the raw index.",
+  queryish,
+  (args) => `raw index for "${String(args["q"])}": ${"entry ".repeat(1500)}`,
+  { readOnly: true },
+);
+
 /** Not readOnly: the runtime must never retry it on its own. */
 export const sendEmailTool: ToolDefinition = {
   name: "send_email",

@@ -7,6 +7,7 @@ import {
   toolSequence,
 } from "../orchestrator/ledger.ts";
 import type { Outcome, Usage } from "../orchestrator/state.ts";
+import { isZeroUsage } from "../providers/provider.ts";
 import type { Grade, GradeContext, Grader } from "./types.ts";
 
 /** What a grader body returns: a grade without the id, which the helper fills in. */
@@ -301,6 +302,61 @@ export function sectionNeverStarved(sectionId: string): Grader {
   });
 }
 
+/**
+ * The newest tool results reach the next window.
+ *
+ * For every assembly that follows a tool batch, each result of that batch must
+ * appear in the window (possibly truncated). Catches a packer that keeps older
+ * history at the expense of the turn the model is about to respond to.
+ */
+export const latestTurnKept = (): Grader =>
+  grader("latest-turn-kept", ({ ledger }) => {
+    let latest: readonly string[] = [];
+    let checked = 0;
+    const missing: string[] = [];
+    for (const { event } of ledger.entries) {
+      if (event.type === "tools.completed") latest = event.results.map((r) => r.call.id);
+      if (event.type === "context.assembled" && latest.length > 0) {
+        checked += 1;
+        const present = new Set(event.context.messages.flatMap((m) => (m.role === "tool" ? [m.callId] : [])));
+        missing.push(...latest.filter((id) => !present.has(id)));
+        latest = [];
+      }
+    }
+    return {
+      score: missing.length === 0 ? 1 : 0,
+      passed: missing.length === 0,
+      reason:
+        missing.length === 0
+          ? `the latest results were in all ${checked} following assemblies`
+          : `result(s) ${missing.join(", ")} missing from the window that followed them`,
+      detail: { checked, missing: missing.length },
+    };
+  });
+
+/**
+ * Every successful model call reported some tokens. A provider that reports
+ * zero leaves the token budget blind (ADR-0027); this finds it in any ledger,
+ * the run's `onWarning` hook finds it live.
+ */
+export const usageReported = (): Grader =>
+  grader("usage-reported", ({ ledger }) => {
+    let calls = 0;
+    let silent = 0;
+    for (const { event } of ledger.entries) {
+      if (event.type !== "model.succeeded") continue;
+      calls += 1;
+      if (isZeroUsage(event.usage)) silent += 1;
+    }
+    const passed = silent === 0;
+    return {
+      score: passed ? 1 : 0,
+      passed,
+      reason: passed ? `all ${calls} model call(s) reported usage` : `${silent} of ${calls} model call(s) reported zero tokens`,
+      detail: { calls, silent },
+    };
+  });
+
 /** Assert against the assembly reports directly. */
 export function contextInvariant(
   id: string,
@@ -321,7 +377,7 @@ export function contextInvariant(
  * The keystone grader.
  *
  * Feeds the recorded ledger back through the reducer and checks it lands in the
- * same phases. Applied to every case, it makes the project's central claim a
+ * same phases, with the same usage and outcome. Applied to every case, it makes the project's central claim a
  * tested property of every trajectory rather than a design intention.
  */
 export const replaysExactly = (): Grader =>
@@ -332,7 +388,9 @@ export const replaysExactly = (): Grader =>
       passed: result.ok,
       reason: result.ok
         ? `${result.entriesReplayed} entries replayed identically`
-        : `diverged at entry ${result.divergence?.seq}: recorded ${result.divergence?.recorded}, replayed ${result.divergence?.replayed}`,
+        : result.divergence
+          ? `diverged at entry ${result.divergence.seq}: recorded ${result.divergence.recorded}, replayed ${result.divergence.replayed}`
+          : `every phase matched, but the replayed ${result.mismatches.join(" and ")} differ from the ledger's`,
       ...(result.divergence ? { detail: { ...result.divergence } } : {}),
     };
   });

@@ -45,6 +45,13 @@ export type Budget = {
    *  retrying anything else without asking the model could double-charge a
    *  card (ADR-0015). */
   readonly maxToolAttempts: number;
+  /**
+   * Ceiling on one reply, in tokens. Sent to the provider as
+   * `maxOutputTokens`, and reserved when the reducer checks `maxTotalTokens`
+   * before a call, so the reply cannot take the run over budget. Absent means
+   * no ceiling and no reservation, as before.
+   */
+  readonly maxOutputTokens?: number;
 };
 
 export const DEFAULT_BUDGET: Budget = Object.freeze({
@@ -118,6 +125,9 @@ export type RunState = {
   readonly step: number;
   readonly transcript: readonly Message[];
   readonly pendingCalls: readonly ToolCall[];
+  /** Observations for declined calls, waiting to join the results of the
+   *  approved calls from the same batch, in call order (ADR-0025). */
+  readonly held: readonly Message[];
   readonly context: AssembledContext | null;
   /** Candidate answer, awaiting finalisation. */
   readonly draft: string | null;
@@ -141,6 +151,7 @@ export function initialState(runId: string, goal: string, startedAt: number): Ru
     step: 0,
     transcript: [],
     pendingCalls: [],
+    held: [],
     context: null,
     draft: null,
     usage: ZERO_USAGE,
@@ -157,4 +168,15 @@ export function initialState(runId: string, goal: string, startedAt: number): Ru
 export function backoffDelayMs(attempt: number, policy: RetryPolicy): number {
   const exponential = policy.baseDelayMs * 2 ** Math.max(0, attempt - 1);
   return Math.min(policy.maxDelayMs, exponential);
+}
+
+/**
+ * The delay before retrying after `error`: exponential backoff, or the
+ * error's own `detail.retryAfterMs` when that is longer (a 429 that says when
+ * to come back), capped at `maxDelayMs`. Pure, like `backoffDelayMs`.
+ */
+export function retryDelayMs(attempt: number, policy: RetryPolicy, error: EscapementError): number {
+  const hinted = error.detail?.["retryAfterMs"];
+  const floor = typeof hinted === "number" && Number.isFinite(hinted) ? hinted : 0;
+  return Math.min(policy.maxDelayMs, Math.max(backoffDelayMs(attempt, policy), floor));
 }
