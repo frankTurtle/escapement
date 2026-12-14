@@ -22,6 +22,7 @@ import {
   type RunConfig,
   type RunState,
   type ToolExecution,
+  retryDelayMs,
 } from "./state.ts";
 import {
   passthroughAssembler,
@@ -327,8 +328,7 @@ async function drive(setup: Drive): Promise<RunResult> {
         // Jitter lives here, not in the reducer: the reducer must stay a pure
         // function of (state, event, config), and the ledger records what was
         // actually waited, so replay never needs the RNG (ADR-0004).
-        const spread = effect.ms * config.retry.jitter;
-        const waitedMs = Math.max(0, Math.round(effect.ms - spread + rng.next() * spread * 2));
+        const waitedMs = jittered(effect.ms);
         await clock.sleep(waitedMs, signal);
         return { type: EventType.BackoffElapsed, at: clock.now(), waitedMs };
       }
@@ -342,6 +342,13 @@ async function drive(setup: Drive): Promise<RunResult> {
         }
       }
     }
+  }
+
+  /** Spread `ms` by the retry policy's jitter. Runtime-side, so the reducer
+   *  never needs the RNG (ADR-0004). */
+  function jittered(ms: number): number {
+    const spread = ms * config.retry.jitter;
+    return Math.max(0, Math.round(ms - spread + rng.next() * spread * 2));
   }
 
   function provideModel(messages: readonly Message[], stepId: string, attempt: number, signal: AbortSignal) {
@@ -387,7 +394,9 @@ async function drive(setup: Drive): Promise<RunResult> {
     attempts += 1;
 
     while (!last.ok && last.error.class === Failure.Transient && attempts < maxAttempts) {
-      await clock.sleep(config.retry.baseDelayMs, signal);
+      // The same schedule as a model retry: exponential, jittered, and no
+      // sooner than the error's own retryAfterMs.
+      await clock.sleep(jittered(retryDelayMs(attempts, config.retry, last.error)), signal);
       if (signal.aborted) break;
       last = await attempt();
       attempts += 1;

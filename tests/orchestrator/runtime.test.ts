@@ -474,3 +474,40 @@ describe("effects are interrupted, not awaited forever (ADR-0024)", () => {
     assert.equal(ledger.usage.retries, 0);
   });
 });
+
+describe("tool retries back off like model retries", () => {
+  const flakyThenOk = (failures: number, detail?: { retryAfterMs: number }) => {
+    let calls = 0;
+    return {
+      name: "flaky",
+      description: "Flaky.",
+      schema: querySchema,
+      readOnly: true,
+      handler: () => {
+        calls += 1;
+        return calls <= failures ? err(transient("http.429", "slow down", detail)) : ok("fine");
+      },
+    };
+  };
+  const once = (def: ReturnType<typeof flakyThenOk>, budget = {}) =>
+    run({
+      goal: "g",
+      provider: scriptedProvider([{ say: "", callTools: [{ name: "flaky", args: { q: "x" } }] }, { say: "done" }]),
+      tools: createRegistry([def]),
+      deps: deps(),
+      config: { budget: { maxToolAttempts: 4, ...budget }, retry: { baseDelayMs: 100, maxDelayMs: 10_000, jitter: 0 } },
+    });
+
+  test("delays grow exponentially", async () => {
+    const { ledger } = await once(flakyThenOk(3));
+    const [exec] = ledger.entries.flatMap((e) => (e.event.type === "tools.completed" ? e.event.results : []));
+    assert.equal(exec?.attempts, 4);
+    assert.equal(exec?.durationMs, 100 + 200 + 400);
+  });
+
+  test("a retryAfterMs hint longer than the backoff is honoured", async () => {
+    const { ledger } = await once(flakyThenOk(1, { retryAfterMs: 2_500 }));
+    const [exec] = ledger.entries.flatMap((e) => (e.event.type === "tools.completed" ? e.event.results : []));
+    assert.equal(exec?.durationMs, 2_500);
+  });
+});

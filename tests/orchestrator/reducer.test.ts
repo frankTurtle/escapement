@@ -339,3 +339,20 @@ describe("a reply cut off at max_tokens", () => {
     assert.deepEqual(state.pendingCalls, []);
   });
 });
+
+describe("retryAfterMs", () => {
+  test("a transient model failure waits at least its retryAfterMs, capped at maxDelayMs", () => {
+    const failed = (retryAfterMs: number): RunEvent => ({
+      type: EventType.ModelFailed,
+      at: 2,
+      error: transient("http.429", "rate limited", { retryAfterMs }),
+    });
+    const waitFor = (retryAfterMs: number) => {
+      const { state } = drive([started, assembled]);
+      return reduce(state, failed(retryAfterMs), config).effects[0];
+    };
+    assert.deepEqual(waitFor(5_000), { kind: "wait", ms: 5_000 });
+    assert.deepEqual(waitFor(1), { kind: "wait", ms: config.retry.baseDelayMs });
+    assert.deepEqual(waitFor(10_000_000), { kind: "wait", ms: config.retry.maxDelayMs });
+  });
+});

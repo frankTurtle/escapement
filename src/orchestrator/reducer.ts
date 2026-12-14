@@ -13,7 +13,7 @@ import type { RunEvent } from "./events.ts";
 import type { Effect } from "./effects.ts";
 import type { StopReason } from "../providers/provider.ts";
 import {
-  backoffDelayMs,
+  retryDelayMs,
   type Budget,
   type Outcome,
   type RunConfig,
@@ -256,7 +256,7 @@ function onModelFailed(
         );
       }
       const attempt = base.attempt + 1;
-      const delay = backoffDelayMs(base.attempt, config.retry);
+      const delay = retryDelayMs(base.attempt, config.retry, error);
       const next: RunState = {
         ...base,
         attempt,

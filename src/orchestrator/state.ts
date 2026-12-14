@@ -158,3 +158,14 @@ export function backoffDelayMs(attempt: number, policy: RetryPolicy): number {
   const exponential = policy.baseDelayMs * 2 ** Math.max(0, attempt - 1);
   return Math.min(policy.maxDelayMs, exponential);
 }
+
+/**
+ * The delay before retrying after `error`: exponential backoff, or the
+ * error's own `detail.retryAfterMs` when that is longer (a 429 that says when
+ * to come back), capped at `maxDelayMs`. Pure, like `backoffDelayMs`.
+ */
+export function retryDelayMs(attempt: number, policy: RetryPolicy, error: EscapementError): number {
+  const hinted = error.detail?.["retryAfterMs"];
+  const floor = typeof hinted === "number" && Number.isFinite(hinted) ? hinted : 0;
+  return Math.min(policy.maxDelayMs, Math.max(backoffDelayMs(attempt, policy), floor));
+}
