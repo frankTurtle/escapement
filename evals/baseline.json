@@ -5,7 +5,7 @@
   "aggregateTolerance": 0,
   "aggregate": {
     "score": 1,
-    "passed": 16,
+    "passed": 17,
     "failed": 0
   },
   "cases": {
@@ -14,6 +14,12 @@
       "passed": true,
       "critical": false,
       "fingerprint": "49bf230e"
+    },
+    "context-keeps-the-newest-result-over-an-older-dump": {
+      "score": 1,
+      "passed": true,
+      "critical": true,
+      "fingerprint": "d4964d46"
     },
     "context-report-is-recorded": {
       "score": 1,
